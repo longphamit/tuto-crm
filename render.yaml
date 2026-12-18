@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: tuto-crm-wms
+    runtime: python
+    plan: free
+    buildCommand: ""
+    startCommand: python server.py
