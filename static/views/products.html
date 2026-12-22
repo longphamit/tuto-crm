@@ -1,0 +1,58 @@
+        <!-- TAB 1: SEARCH & SPOTLIGHT -->
+        <section class="view" id="view-search">
+          <div class="search-panel">
+            <div class="search-box-wrap">
+              <svg class="search-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input
+                type="text"
+                id="search-input"
+                class="search-input"
+                placeholder="Tìm nhanh theo tên sản phẩm, mã hàng hoặc vị trí Ô (VD: bulong m8, ban le, VT0354, Kệ A)..."
+                autocomplete="off"
+                autofocus
+              />
+              <button class="search-clear" id="search-clear" title="Xóa tìm kiếm">×</button>
+              <span class="kbd-hint">/</span>
+            </div>
+
+            <div class="filter-bar">
+              <div class="chip-group" id="status-chips">
+                <button class="chip active" data-status="all">Tất cả</button>
+                <button class="chip chip-warn" data-status="shortage">Đang thiếu</button>
+                <button class="chip chip-danger" data-status="negative">Âm kho</button>
+                <button class="chip" data-status="zero">Hết hàng (0)</button>
+                <button class="chip" data-status="low">Sắp thiếu</button>
+                <button class="chip chip-ok" data-status="ok">Đủ hàng</button>
+                <button class="chip" data-status="slow_moving">Tồn chưa xuất</button>
+                <button class="chip" data-status="unassigned">Chưa gán Ô</button>
+              </div>
+              <select id="warehouse-filter" class="select-input" title="Lọc theo kho">
+                <option value="all">Tất cả các kho</option>
+              </select>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-open-import" title="Nạp danh mục hàng từ file Excel">Nhập Excel</button>
+              <a class="btn btn-secondary btn-sm" href="/api/export-csv" id="btn-export-csv" title="Tải file tồn kho (.csv)">Xuất CSV</a>
+            </div>
+          </div>
+
+          <div class="split-workspace">
+            <aside class="results-pane">
+              <div class="pane-header">
+                <span id="results-count">Đang tải dữ liệu...</span>
+                <span class="pane-hint">Phím ↑ ↓ để chọn</span>
+              </div>
+              <div class="results-list" id="results-list"></div>
+              <div class="pagination-bar" id="pagination-bar">
+                <button class="btn btn-secondary btn-sm" id="btn-page-prev">Trước</button>
+                <span class="muted small" id="page-info">Trang 1 / 1</span>
+                <button class="btn btn-secondary btn-sm" id="btn-page-next">Sau</button>
+              </div>
+            </aside>
+
+            <section class="detail-pane" id="detail-pane">
+              <div class="empty-detail">
+                <h3>Chọn sản phẩm để xem chi tiết tồn kho</h3>
+                <p>Hiển thị chính xác vị trí Ô, số lượng tồn, cảnh báo thiếu hàng và lịch sử nhập/xuất theo ngày.</p>
+              </div>
+            </section>
+          </div>
+        </section>

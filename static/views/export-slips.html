@@ -1,0 +1,30 @@
+        <!-- TAB 2: EXPORT SLIPS & PICKING GUIDE (PHIẾU XUẤT KHO) -->
+        <section class="view" id="view-orders">
+          <div class="orders-layout">
+            <div class="orders-left">
+              <div class="card orders-list-card">
+                <div class="card-header-row">
+                  <div>
+                    <h3>Danh sách phiếu xuất kho</h3>
+                    <span class="muted small" id="orders-count">0 phiếu</span>
+                  </div>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-open-create-order">+ Tạo phiếu xuất</button>
+                </div>
+                <div class="chip-row" id="order-stage-chips" style="margin-bottom:10px;">
+                  <button class="chip active" data-ostage="PENDING">Chờ xuất kho</button>
+                  <button class="chip" data-ostage="FULFILLED">Đã xuất kho</button>
+                  <button class="chip" data-ostage="ALL">Tất cả</button>
+                </div>
+                <div id="orders-list" class="orders-list"></div>
+                <div class="pagination-bar" id="orders-pagination" style="display:none;"></div>
+              </div>
+            </div>
+
+            <section class="picking-pane card" id="picking-pane">
+              <div class="empty-detail">
+                <h3>Phiếu Yêu Cầu Xuất Kho</h3>
+                <p>Tạo phiếu mới bên trái hoặc chọn một phiếu đã tạo để xem chi tiết vị trí lấy hàng theo Kho → Kệ → Tầng → Ô và xác nhận xuất kho.</p>
+              </div>
+            </section>
+          </div>
+        </section>

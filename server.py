@@ -585,8 +585,13 @@ class WarehouseHandler(BaseHTTPRequestHandler):
             rel = path.lstrip("/")
         safe_path = os.path.normpath(os.path.join(STATIC_DIR, rel))
         if not safe_path.startswith(STATIC_DIR) or not os.path.isfile(safe_path):
-            self.send_error(404, "File not found")
-            return
+            # SPA fallback: serve index.html for clean client-side routes (e.g. /sales-orders, /sales-orders/83)
+            _, ext = os.path.splitext(rel)
+            if not ext:
+                safe_path = os.path.join(STATIC_DIR, "index.html")
+            else:
+                self.send_error(404, "File not found")
+                return
         ctype, _ = mimetypes.guess_type(safe_path)
         if not ctype:
             ctype = "application/octet-stream"
@@ -594,8 +599,28 @@ class WarehouseHandler(BaseHTTPRequestHandler):
             ctype += "; charset=utf-8"
         with open(safe_path, "rb") as f:
             content = f.read()
+        if safe_path == os.path.join(STATIC_DIR, "index.html"):
+            html_text = content.decode("utf-8")
+
+            def _resolve_include(match):
+                inc_rel = match.group(1).strip().lstrip("/")
+                inc_path = os.path.normpath(os.path.join(STATIC_DIR, inc_rel))
+                if inc_path.startswith(STATIC_DIR) and os.path.isfile(inc_path):
+                    with open(inc_path, "r", encoding="utf-8") as inc_f:
+                        return inc_f.read()
+                return match.group(0)
+
+            html_text = re.sub(r"<!--\s*@include\s+([^\s]+)\s*-->", _resolve_include, html_text)
+            # Auto cache-bust /app.js and /styles.css by file mtime (bypasses Cloudflare & browser cache on every deploy)
+            for asset in ("styles.css", "app.js"):
+                asset_path = os.path.join(STATIC_DIR, asset)
+                if os.path.isfile(asset_path):
+                    ver = int(os.path.getmtime(asset_path))
+                    html_text = html_text.replace(f'/{asset}"', f'/{asset}?v={ver}"')
+            content = html_text.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         self.wfile.write(content)
@@ -1308,26 +1333,74 @@ class WarehouseHandler(BaseHTTPRequestHandler):
 
         all_ord_months = conn.execute(
             """
-            SELECT o.id, o.order_date, o.due_date, o.status, o.delivery_stage, o.fulfilled_at, o.note
+            SELECT o.id, o.order_date, o.due_date, o.status, o.delivery_stage, o.created_at, o.fulfilled_at, o.note
             FROM orders o
             """
         ).fetchall()
+
+        stage_log_times = {}
+        for lg in conn.execute(
+            "SELECT order_id, stage, MIN(created_at) AS first_at FROM order_stage_logs GROUP BY order_id, stage"
+        ).fetchall():
+            stage_log_times.setdefault(lg["order_id"], {})[lg["stage"]] = lg["first_at"]
+
+        def _parse_dt(val, default_time="08:00:00"):
+            s = (val or "").strip()
+            if not s:
+                return None
+            s_norm = s.replace("T", " ")[:19]
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+                try:
+                    dt = datetime.strptime(s_norm, fmt)
+                    if fmt == "%Y-%m-%d":
+                        h, mi, sec = map(int, default_time.split(":"))
+                        dt = dt.replace(hour=h, minute=mi, second=sec)
+                    return dt
+                except ValueError:
+                    continue
+            return None
+
         month_order_totals = {
-            ym: {"ym": ym, "label": f"T{int(ym.split('-')[1])}", "total_orders": 0, "stuck_orders": 0, "overdue_orders": 0}
+            ym: {
+                "ym": ym,
+                "label": f"T{int(ym.split('-')[1])}",
+                "total_orders": 0,
+                "stuck_orders": 0,
+                "overdue_orders": 0,
+                "completed_orders": 0,
+                "delivered_orders": 0,
+                "on_time_orders": 0,
+                "eval_due_orders": 0,
+                "export_hours_sum": 0.0,
+                "export_hours_cnt": 0,
+                "delivery_hours_sum": 0.0,
+                "delivery_hours_cnt": 0,
+            }
             for ym in six_months
         }
         active_overdue_count = 0
         period_order_count = 0
         period_overdue_count = 0
+        period_completed_count = 0
+        period_delivered_count = 0
+        period_exported_count = 0
+        period_on_time_count = 0
+        period_eval_due_count = 0
+        period_export_hours = []
+        period_delivery_hours = []
 
         for ao in all_ord_months:
+            oid = ao["id"]
             odate = (ao["order_date"] or "")[:10]
             ym = odate[:7]
             st_key = ao["delivery_stage"] or ("HANDED_TO_SHIPPER" if ao["status"] == "FULFILLED" else "PENDING_EXPORT")
+            is_delivered = st_key in ("DELIVERED", "COMPLETED")
+            is_completed = st_key == "COMPLETED"
+            is_exported = (ao["status"] == "FULFILLED") or (st_key != "PENDING_EXPORT")
             due_s = (ao["due_date"] or "")[:10]
             is_od = False
             if due_s:
-                if st_key in ("DELIVERED", "COMPLETED"):
+                if is_delivered:
                     ref_s = (ao["fulfilled_at"] or "")[:10] or today_str
                     is_od = ref_s > due_s
                 else:
@@ -1335,22 +1408,83 @@ class WarehouseHandler(BaseHTTPRequestHandler):
                     if is_od:
                         active_overdue_count += 1
 
+            # Processing lead times (order creation -> export / delivery)
+            logs_map = stage_log_times.get(oid, {})
+            created_raw = (ao["created_at"] or "").strip()
+            if odate and created_raw.startswith(odate):
+                t_start = _parse_dt(created_raw)
+            else:
+                t_start = _parse_dt(odate, "08:00:00")
+
+            exp_hrs = None
+            if is_exported and t_start:
+                t_exp = _parse_dt(logs_map.get("HANDED_TO_SHIPPER")) or _parse_dt(ao["fulfilled_at"])
+                if t_exp and t_exp >= t_start:
+                    exp_hrs = (t_exp - t_start).total_seconds() / 3600.0
+
+            del_hrs = None
+            if is_delivered and t_start:
+                cand_dts = [
+                    dt for dt in (
+                        _parse_dt(logs_map.get("DELIVERED")),
+                        _parse_dt(logs_map.get("COMPLETED")),
+                    ) if dt is not None
+                ]
+                t_del = min(cand_dts) if cand_dts else _parse_dt(ao["fulfilled_at"])
+                if t_del and t_del >= t_start:
+                    del_hrs = (t_del - t_start).total_seconds() / 3600.0
+
             if odate and month_start <= odate <= month_end:
                 period_order_count += 1
                 if is_od:
                     period_overdue_count += 1
+                if is_completed:
+                    period_completed_count += 1
+                if is_delivered:
+                    period_delivered_count += 1
+                if is_exported:
+                    period_exported_count += 1
+                if is_delivered or is_od:
+                    period_eval_due_count += 1
+                    if is_delivered and not is_od:
+                        period_on_time_count += 1
+                if exp_hrs is not None:
+                    period_export_hours.append(exp_hrs)
+                if del_hrs is not None:
+                    period_delivery_hours.append(del_hrs)
 
             if ym in month_order_totals:
-                month_order_totals[ym]["total_orders"] += 1
+                mt = month_order_totals[ym]
+                mt["total_orders"] += 1
                 notes_l = (ao["note"] or "").lower()
-                had_stuck = (ao["id"] in blocked_order_ids) or (
+                had_stuck = (oid in blocked_order_ids) or (
                     ao["status"] == "FULFILLED"
                     and ("kẹt" in notes_l or "chờ nhập" in notes_l or "thiếu hàng" in notes_l)
                 )
                 if had_stuck:
-                    month_order_totals[ym]["stuck_orders"] += 1
+                    mt["stuck_orders"] += 1
                 if is_od:
-                    month_order_totals[ym]["overdue_orders"] += 1
+                    mt["overdue_orders"] += 1
+                if is_completed:
+                    mt["completed_orders"] += 1
+                if is_delivered:
+                    mt["delivered_orders"] += 1
+                if is_delivered or is_od:
+                    mt["eval_due_orders"] += 1
+                    if is_delivered and not is_od:
+                        mt["on_time_orders"] += 1
+                if exp_hrs is not None:
+                    mt["export_hours_sum"] += exp_hrs
+                    mt["export_hours_cnt"] += 1
+                if del_hrs is not None:
+                    mt["delivery_hours_sum"] += del_hrs
+                    mt["delivery_hours_cnt"] += 1
+
+        for mt in month_order_totals.values():
+            mt["on_time_rate"] = round((mt["on_time_orders"] / mt["eval_due_orders"]) * 100, 1) if mt["eval_due_orders"] else None
+            mt["completion_rate"] = round((mt["completed_orders"] / mt["total_orders"]) * 100, 1) if mt["total_orders"] else 0.0
+            mt["avg_export_hours"] = round(mt["export_hours_sum"] / mt["export_hours_cnt"], 1) if mt["export_hours_cnt"] else None
+            mt["avg_delivery_hours"] = round(mt["delivery_hours_sum"] / mt["delivery_hours_cnt"], 1) if mt["delivery_hours_cnt"] else None
 
         cur_m_stat = month_order_totals[six_months[-1]]
         prev_m_stat = month_order_totals[six_months[-2]]
@@ -1366,8 +1500,62 @@ class WarehouseHandler(BaseHTTPRequestHandler):
         cur_od_rate = round((cur_od / cur_m_stat["total_orders"]) * 100, 1) if cur_m_stat["total_orders"] else 0.0
         prev_od_rate = round((prev_od / prev_m_stat["total_orders"]) * 100, 1) if prev_m_stat["total_orders"] else 0.0
 
-        # 5. Slow-moving stock (stock > 0, no OUT in selected month)
+        period_on_time_rate = round((period_on_time_count / period_eval_due_count) * 100, 1) if period_eval_due_count else None
+        period_completion_rate = round((period_completed_count / period_order_count) * 100, 1) if period_order_count else 0.0
+        period_exported_rate = round((period_exported_count / period_order_count) * 100, 1) if period_order_count else 0.0
+        period_avg_export_hours = round(sum(period_export_hours) / len(period_export_hours), 1) if period_export_hours else None
+        period_avg_delivery_hours = round(sum(period_delivery_hours) / len(period_delivery_hours), 1) if period_delivery_hours else None
+
+        exec_kpis = {
+            "on_time_rate": period_on_time_rate,
+            "on_time_count": period_on_time_count,
+            "eval_due_count": period_eval_due_count,
+            "prev_on_time_rate": prev_m_stat["on_time_rate"],
+            "completion_rate": period_completion_rate,
+            "completed_count": period_completed_count,
+            "delivered_count": period_delivered_count,
+            "exported_count": period_exported_count,
+            "exported_rate": period_exported_rate,
+            "period_order_count": period_order_count,
+            "prev_completion_rate": prev_m_stat["completion_rate"],
+            "avg_export_hours": period_avg_export_hours,
+            "avg_export_days": round(period_avg_export_hours / 24.0, 1) if period_avg_export_hours is not None else None,
+            "export_sample_count": len(period_export_hours),
+            "avg_delivery_hours": period_avg_delivery_hours,
+            "avg_delivery_days": round(period_avg_delivery_hours / 24.0, 1) if period_avg_delivery_hours is not None else None,
+            "delivery_sample_count": len(period_delivery_hours),
+            "prev_avg_delivery_hours": prev_m_stat["avg_delivery_hours"],
+        }
+
+        # 5. Slow-moving stock & Inventory Aging (1m / 3m / 6m / >1y + low turnover)
         slow_moving = []
+        d90_str = (today_dt - timedelta(days=90)).strftime("%Y-%m-%d")
+        d365_str = (today_dt - timedelta(days=365)).strftime("%Y-%m-%d")
+        item_out_stats = {}
+        for tr in conn.execute(
+            """
+            SELECT item_code,
+                   MAX(CASE WHEN tx_type = 'OUT' THEN tx_date END) AS last_out_date,
+                   MAX(CASE WHEN tx_type = 'IN' THEN tx_date END) AS last_in_date,
+                   SUM(CASE WHEN tx_type = 'OUT' THEN 1 ELSE 0 END) AS out_tx_count,
+                   COALESCE(SUM(CASE WHEN tx_type = 'OUT' AND tx_date >= ? THEN quantity ELSE 0 END), 0) AS out_90d_qty,
+                   COALESCE(SUM(CASE WHEN tx_type = 'OUT' AND tx_date >= ? THEN quantity ELSE 0 END), 0) AS out_365d_qty,
+                   COALESCE(SUM(CASE WHEN tx_type = 'OUT' THEN quantity ELSE 0 END), 0) AS out_total_qty
+            FROM transactions
+            GROUP BY item_code
+            """,
+            (d90_str, d365_str),
+        ).fetchall():
+            item_out_stats[tr["item_code"]] = dict(tr)
+
+        aging_buckets = {
+            "1m": {"key": "1m", "label": "1 – 3 tháng", "item_count": 0, "total_units": 0.0, "total_value": 0.0},
+            "3m": {"key": "3m", "label": "3 – 6 tháng", "item_count": 0, "total_units": 0.0, "total_value": 0.0},
+            "6m": {"key": "6m", "label": "6 – 12 tháng", "item_count": 0, "total_units": 0.0, "total_value": 0.0},
+            "1y": {"key": "1y", "label": "Trên 1 năm / Chưa xuất", "item_count": 0, "total_units": 0.0, "total_value": 0.0},
+        }
+        aging_items = []
+
         for r in item_rows:
             st_val = float(r["stock"] or 0)
             if st_val > 0 and r["code"] not in active_out_codes:
@@ -1379,7 +1567,66 @@ class WarehouseHandler(BaseHTTPRequestHandler):
                     "warehouse": r["warehouse"] or "Chưa phân kho",
                     "stock": st_val,
                 })
+            if st_val > 0:
+                os_info = item_out_stats.get(r["code"], {})
+                last_out = os_info.get("last_out_date")
+                never_exported = not last_out
+                if last_out:
+                    try:
+                        lo_dt = datetime.strptime(last_out[:10], "%Y-%m-%d")
+                        days_idle = max(0, (today_dt - lo_dt).days)
+                    except ValueError:
+                        days_idle = 9999
+                else:
+                    days_idle = 9999
+
+                if days_idle >= 365:
+                    age_bucket = "1y"
+                elif days_idle >= 180:
+                    age_bucket = "6m"
+                elif days_idle >= 90:
+                    age_bucket = "3m"
+                elif days_idle >= 30:
+                    age_bucket = "1m"
+                else:
+                    age_bucket = "active"
+
+                st_val_vnd = round(st_val * float(r["cost_price"] or 0), 0)
+                if age_bucket in aging_buckets:
+                    b = aging_buckets[age_bucket]
+                    b["item_count"] += 1
+                    b["total_units"] = round(b["total_units"] + st_val, 2)
+                    b["total_value"] = round(b["total_value"] + st_val_vnd, 0)
+
+                out_90d = round(float(os_info.get("out_90d_qty") or 0), 2)
+                out_365d = round(float(os_info.get("out_365d_qty") or 0), 2)
+                turnover = round(out_365d / st_val, 2) if st_val > 0 else 0.0
+                aging_items.append({
+                    "code": r["code"],
+                    "name": r["name"],
+                    "unit": r["unit"] or "Cái",
+                    "bin_location": r["bin_location"] or "",
+                    "warehouse": r["warehouse"] or "Chưa phân kho",
+                    "stock": round(st_val, 2),
+                    "stock_value": st_val_vnd,
+                    "last_out_date": last_out or "",
+                    "never_exported": never_exported,
+                    "days_idle": None if never_exported else days_idle,
+                    "age_bucket": age_bucket,
+                    "out_90d_qty": out_90d,
+                    "out_365d_qty": out_365d,
+                    "out_tx_count": int(os_info.get("out_tx_count") or 0),
+                    "turnover": turnover,
+                })
+
         slow_moving.sort(key=lambda x: -x["stock"])
+        aging_items.sort(key=lambda x: (-(9999 if x["never_exported"] else x["days_idle"]), x["turnover"], -x["stock"]))
+        inventory_aging = {
+            "buckets": [aging_buckets["1m"], aging_buckets["3m"], aging_buckets["6m"], aging_buckets["1y"]],
+            "total_aged_items": sum(aging_buckets[k]["item_count"] for k in ("1m", "3m", "6m", "1y")),
+            "total_aged_units": round(sum(aging_buckets[k]["total_units"] for k in ("1m", "3m", "6m", "1y")), 2),
+            "items": aging_items,
+        }
 
         # 5b. Purchasing statistics by Supplier (Thống kê mua hàng theo Nhà cung cấp)
         sup_map = {}
@@ -1560,6 +1807,7 @@ class WarehouseHandler(BaseHTTPRequestHandler):
                 "delta_overdue": delta_od,
                 "six_month_trend": [month_order_totals[ym] for ym in six_months],
             },
+            "exec_kpis": exec_kpis,
             "capacity": {
                 "total_cells": total_cells_all,
                 "used_cells": used_cells_all,
@@ -1578,6 +1826,7 @@ class WarehouseHandler(BaseHTTPRequestHandler):
                 "product_count": len(slow_moving),
                 "total_units": round(sum(x["stock"] for x in slow_moving), 2),
             },
+            "inventory_aging": inventory_aging,
             "rack_utilization": rack_util,
             "warehouses": warehouse_list,
             "supplier_stats": supplier_stats,
@@ -1892,8 +2141,81 @@ class WarehouseHandler(BaseHTTPRequestHandler):
             """,
             params + [limit],
         ).fetchall()
+
+        order_code_map = {
+            r["order_code"].upper(): r["id"]
+            for r in conn.execute("SELECT id, order_code FROM orders").fetchall()
+        }
+        receipt_code_map = {
+            r["receipt_code"].upper(): r["id"]
+            for r in conn.execute("SELECT id, receipt_code FROM receipts").fetchall()
+        }
+        # Fallback lookup by (customer/supplier, item_code) for demo/unreferenced rows
+        order_by_partner_item = {}
+        for r in conn.execute(
+            """
+            SELECT o.id, o.order_code, LOWER(TRIM(o.customer)) AS cust, oi.item_code, o.order_date
+            FROM orders o
+            JOIN order_items oi ON oi.order_id = o.id
+            ORDER BY o.id DESC
+            """
+        ).fetchall():
+            order_by_partner_item.setdefault((r["cust"], r["item_code"]), []).append(dict(r))
+
+        receipt_by_partner_item = {}
+        for r in conn.execute(
+            """
+            SELECT r.id, r.receipt_code, LOWER(TRIM(r.supplier)) AS sup, ri.item_code, r.receipt_date
+            FROM receipts r
+            JOIN receipt_items ri ON ri.receipt_id = r.id
+            ORDER BY r.id DESC
+            """
+        ).fetchall():
+            receipt_by_partner_item.setdefault((r["sup"], r["item_code"]), []).append(dict(r))
+
+        result_txs = []
+        for r in rows:
+            d = dict(r)
+            note_s = d.get("note") or ""
+            ref_type = None
+            ref_id = None
+            ref_code = None
+
+            m_dh = re.search(r"\b(DH-[A-Z0-9-]+)\b", note_s.upper())
+            m_pn = re.search(r"\b(PN-[A-Z0-9-]+)\b", note_s.upper())
+            if m_dh and m_dh.group(1) in order_code_map:
+                ref_type = "order"
+                ref_code = m_dh.group(1)
+                ref_id = order_code_map[ref_code]
+            elif m_pn and m_pn.group(1) in receipt_code_map:
+                ref_type = "receipt"
+                ref_code = m_pn.group(1)
+                ref_id = receipt_code_map[ref_code]
+            else:
+                partner_key = (d.get("partner") or "").strip().lower()
+                tx_ym = (d.get("tx_date") or "")[:7]
+                if d["tx_type"] == "OUT" and partner_key:
+                    cands = order_by_partner_item.get((partner_key, d["item_code"]), [])
+                    match = next((c for c in cands if (c["order_date"] or "")[:7] == tx_ym), None) or (cands[0] if cands else None)
+                    if match:
+                        ref_type = "order"
+                        ref_id = match["id"]
+                        ref_code = match["order_code"]
+                elif d["tx_type"] == "IN" and partner_key:
+                    cands = receipt_by_partner_item.get((partner_key, d["item_code"]), [])
+                    match = next((c for c in cands if (c["receipt_date"] or "")[:7] == tx_ym), None) or (cands[0] if cands else None)
+                    if match:
+                        ref_type = "receipt"
+                        ref_id = match["id"]
+                        ref_code = match["receipt_code"]
+
+            d["ref_type"] = ref_type
+            d["ref_id"] = ref_id
+            d["ref_code"] = ref_code
+            result_txs.append(d)
+
         conn.close()
-        self._send_json({"transactions": [dict(r) for r in rows]})
+        self._send_json({"transactions": result_txs})
 
     def handle_bins(self):
         conn = get_db()
@@ -2253,7 +2575,84 @@ class WarehouseHandler(BaseHTTPRequestHandler):
             "SELECT id, stage, note, created_at FROM order_stage_logs WHERE order_id = ? ORDER BY id ASC",
             (order["id"],),
         ).fetchall()
-        order["stage_logs"] = [dict(sr) for sr in stage_rows]
+        raw_logs = [dict(sr) for sr in stage_rows]
+
+        # Ensure full chronological stage history up to the current delivery_stage
+        ordered_stages = [
+            "PENDING_EXPORT",
+            "HANDED_TO_SHIPPER",
+            "IN_TRANSIT",
+            "DELIVERED",
+            "COMPLETED",
+        ]
+        cur_stage = order.get("delivery_stage") or ("HANDED_TO_SHIPPER" if order.get("status") == "FULFILLED" else "PENDING_EXPORT")
+        cur_idx = ordered_stages.index(cur_stage) if cur_stage in ordered_stages else 0
+        logged_by_stage = {}
+        for lg in raw_logs:
+            logged_by_stage.setdefault(lg["stage"], []).append(lg)
+
+        def _parse_ts(val, fallback_time="08:30:00"):
+            s = (val or "").strip().replace("T", " ")[:19]
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+                try:
+                    dt = datetime.strptime(s, fmt)
+                    if fmt == "%Y-%m-%d":
+                        h, mi, sec = map(int, fallback_time.split(":"))
+                        dt = dt.replace(hour=h, minute=mi, second=sec)
+                    return dt
+                except ValueError:
+                    continue
+            return None
+
+        odate_s = (order.get("order_date") or "")[:10]
+        created_s = (order.get("created_at") or "").strip()
+        start_dt = _parse_ts(created_s) if (odate_s and created_s.startswith(odate_s)) else _parse_ts(odate_s, "08:30:00")
+        end_dt = None
+        for lg in reversed(raw_logs):
+            if lg["stage"] == cur_stage:
+                end_dt = _parse_ts(lg.get("created_at"))
+                if end_dt:
+                    break
+        if not end_dt:
+            end_dt = _parse_ts(order.get("fulfilled_at")) or start_dt
+        if start_dt and end_dt and end_dt < start_dt:
+            end_dt = start_dt
+
+        shipper_lbl = f" ({order['shipper_name']})" if order.get("shipper_name") else ""
+        tracking_lbl = f" • Mã vận đơn: {order['tracking_code']}" if order.get("tracking_code") else ""
+        synth_notes = {
+            "PENDING_EXPORT": "Tạo đơn hàng & chờ xuất kho",
+            "HANDED_TO_SHIPPER": f"Đã xuất kho & bàn giao shipper{shipper_lbl}",
+            "IN_TRANSIT": f"Đơn hàng đang trên đường vận chuyển{tracking_lbl}",
+            "DELIVERED": "Shipper đã giao hàng tới người nhận",
+            "COMPLETED": "Đơn hàng đã hoàn thành",
+        }
+
+        merged_logs = []
+        for idx in range(cur_idx + 1):
+            st_name = ordered_stages[idx]
+            if st_name in logged_by_stage:
+                merged_logs.extend(logged_by_stage[st_name])
+            else:
+                ts_str = ""
+                if start_dt and end_dt:
+                    frac = idx / max(1, cur_idx)
+                    interp_dt = start_dt + (end_dt - start_dt) * frac
+                    ts_str = interp_dt.strftime("%Y-%m-%d %H:%M:%S")
+                elif start_dt:
+                    ts_str = start_dt.strftime("%Y-%m-%d %H:%M:%S")
+                merged_logs.append({
+                    "id": 0,
+                    "stage": st_name,
+                    "note": synth_notes.get(st_name, ""),
+                    "created_at": ts_str,
+                })
+        # Append any extra logs beyond cur_idx if user ever moved backwards
+        for lg in raw_logs:
+            if lg["stage"] not in ordered_stages[: cur_idx + 1]:
+                merged_logs.append(lg)
+
+        order["stage_logs"] = merged_logs
 
         # Compute overdue status
         is_overdue = False
@@ -2450,16 +2849,31 @@ class WarehouseHandler(BaseHTTPRequestHandler):
             "UPDATE orders SET delivery_stage = ?, shipper_name = ?, tracking_code = ? WHERE id = ?",
             (stage, new_shipper, new_tracking, order_id),
         )
-        log_note = note
-        if not log_note:
-            default_notes = {
-                "PENDING_EXPORT": "Chuyển về trạng thái Chờ xuất kho",
-                "HANDED_TO_SHIPPER": "Đã xuất kho & bàn giao shipper" + (f" ({new_shipper})" if new_shipper else ""),
-                "IN_TRANSIT": "Đơn hàng đang trên đường vận chuyển" + (f" • Mã vận đơn: {new_tracking}" if new_tracking else ""),
-                "DELIVERED": "Shipper đã giao hàng tới người nhận",
-                "COMPLETED": "Đơn hàng đã hoàn thành",
+        prev_stage = row["delivery_stage"] or ("HANDED_TO_SHIPPER" if row["status"] == "FULFILLED" else "PENDING_EXPORT")
+        prev_idx = valid_stages.index(prev_stage) if prev_stage in valid_stages else 0
+        next_idx = valid_stages.index(stage)
+
+        default_notes = {
+            "PENDING_EXPORT": "Chuyển về trạng thái Chờ xuất kho",
+            "HANDED_TO_SHIPPER": "Đã xuất kho & bàn giao shipper" + (f" ({new_shipper})" if new_shipper else ""),
+            "IN_TRANSIT": "Đơn hàng đang trên đường vận chuyển" + (f" • Mã vận đơn: {new_tracking}" if new_tracking else ""),
+            "DELIVERED": "Shipper đã giao hàng tới người nhận",
+            "COMPLETED": "Đơn hàng đã hoàn thành",
+        }
+        # If jumping ahead multiple stages, also record intermediate stages so history stays complete
+        if next_idx > prev_idx + 1:
+            existing_logged = {
+                r[0] for r in conn.execute("SELECT DISTINCT stage FROM order_stage_logs WHERE order_id = ?", (order_id,)).fetchall()
             }
-            log_note = default_notes.get(stage, "")
+            for mid_idx in range(prev_idx, next_idx):
+                mid_st = valid_stages[mid_idx]
+                if mid_st not in existing_logged:
+                    conn.execute(
+                        "INSERT INTO order_stage_logs (order_id, stage, note) VALUES (?, ?, ?)",
+                        (order_id, mid_st, default_notes.get(mid_st, "")),
+                    )
+
+        log_note = note or default_notes.get(stage, "")
         conn.execute(
             "INSERT INTO order_stage_logs (order_id, stage, note) VALUES (?, ?, ?)",
             (order_id, stage, log_note),

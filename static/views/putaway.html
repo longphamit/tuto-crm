@@ -1,0 +1,29 @@
+        <!-- TAB 1.6: PUT-AWAY EXECUTION (XẾP HÀNG VÀO Ô THEO PHIẾU NHẬP KHO) -->
+        <section class="view" id="view-putaway">
+          <div class="orders-layout">
+            <div class="orders-left">
+              <div class="card">
+                <div class="card-header-row">
+                  <div>
+                    <h3>Phiếu nhập kho cần xếp ô</h3>
+                    <div class="muted small">Chọn phiếu để sắp xếp vị trí và in phiếu xếp vào ô</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" id="btn-pa-new-receipt">+ Lập phiếu nhập</button>
+                </div>
+                <div class="chip-row" id="pa-filter-chips" style="margin-bottom:10px;">
+                  <button class="chip active" data-pafilter="PENDING">Chờ xếp vào ô</button>
+                  <button class="chip" data-pafilter="COMPLETED">Đã xếp xong</button>
+                  <button class="chip" data-pafilter="ALL">Tất cả</button>
+                </div>
+                <div id="pa-receipts-list" class="orders-list"></div>
+              </div>
+            </div>
+
+            <section class="picking-pane card" id="putaway-pane">
+              <div class="empty-detail">
+                <h3>Xếp Hàng Vào Ô Theo Phiếu Nhập Kho</h3>
+                <p>Chọn một phiếu nhập kho bên trái để gán ô trống cho hàng mới, in phiếu xếp vào ô (A4) mang ra kho sắp xếp và xác nhận hoàn tất.</p>
+              </div>
+            </section>
+          </div>
+        </section>

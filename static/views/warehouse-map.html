@@ -1,0 +1,52 @@
+        <!-- TAB 3: WAREHOUSE BIN MAP -->
+        <section class="view" id="view-map">
+          <div class="map-toolbar">
+            <div>
+              <h2>Sơ đồ mặt bằng kho & Ma trận Ô (Cao × Ngang)</h2>
+              <p class="muted">Bấm vào từng Kệ trên mặt bằng để mở lưới ô chi tiết (Chiều cao × Chiều ngang), sau đó bấm vào từng Ô để xem sản phẩm.</p>
+            </div>
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" id="btn-auto-gen-bins">Phân bổ lại sản phẩm vào sơ đồ kệ</button>
+              <div class="map-legend">
+                <span class="legend-item"><span class="dot dot-ok"></span> Đủ hàng</span>
+                <span class="legend-item"><span class="dot dot-warn"></span> Sắp thiếu</span>
+                <span class="legend-item"><span class="dot dot-danger"></span> Âm / Hết hàng</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2D Floorplan matching user's exact sketch -->
+          <div class="card floorplan-card">
+            <div class="card-header-row" style="margin-bottom:10px;">
+              <h3>Mặt bằng tổng thể (12 phân khu kệ — 799 ô)</h3>
+              <span class="muted small">Quy ước: Cao × Ngang (VD: 10×14 = cao 10 tầng, ngang 14 ô)</span>
+            </div>
+            <div class="floorplan-canvas" id="floorplan-canvas"></div>
+          </div>
+
+          <!-- Right-to-Left Slide-Over Drawer: Rack Front-Elevation Matrix + Cell Inspector -->
+          <div class="map-drawer-backdrop" id="map-drawer-backdrop"></div>
+          <aside class="map-drawer" id="map-drawer" aria-hidden="true">
+            <div class="map-drawer-header">
+              <div>
+                <h3 id="map-drawer-title" style="margin:0;font-size:16px;">Chi tiết Kệ / Ô kho</h3>
+                <div class="muted small" id="map-drawer-sub">Bấm vào từng ô nhỏ để xem sản phẩm, thêm hàng hoặc lịch sử</div>
+              </div>
+              <button type="button" class="modal-close" id="btn-close-map-drawer" title="Đóng (Esc)">×</button>
+            </div>
+            <div class="map-drawer-body">
+              <div class="card rack-matrix-card" id="rack-matrix-card" style="margin-bottom:14px;">
+                <div class="empty-detail">
+                  <h3>Chọn một Kệ trên mặt bằng</h3>
+                  <p>Hệ thống sẽ hiển thị mặt đứng chia đúng theo chiều cao × chiều ngang các ô nhỏ của kệ đó.</p>
+                </div>
+              </div>
+              <div class="bin-inspector" id="bin-inspector">
+                <div class="empty-detail">
+                  <h3>Chi tiết Ô đang chọn</h3>
+                  <p>Bấm vào một ô nhỏ trên mặt đứng kệ để xem danh sách sản phẩm đang lưu trữ.</p>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </section>

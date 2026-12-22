@@ -1,0 +1,34 @@
+        <!-- TAB 4: TRANSACTION LEDGER -->
+        <section class="view" id="view-ledger">
+          <div class="ledger-toolbar">
+            <div>
+              <h2>Sổ theo dõi Nhập / Xuất kho</h2>
+              <p class="muted">Lịch sử toàn bộ phiếu nhập kho và xuất kho theo ngày.</p>
+            </div>
+            <div class="ledger-filters">
+              <input type="text" id="ledger-search" class="text-input" placeholder="Tìm theo tên hàng, mã hàng, đối tác..." />
+              <div class="chip-group" id="ledger-type-chips">
+                <button class="chip active" data-type="all">Tất cả</button>
+                <button class="chip chip-ok" data-type="IN">Chỉ Nhập</button>
+                <button class="chip chip-danger" data-type="OUT">Chỉ Xuất</button>
+              </div>
+            </div>
+          </div>
+          <div class="table-card">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Ngày</th>
+                  <th>Loại</th>
+                  <th>Sản phẩm</th>
+                  <th>Vị trí Ô</th>
+                  <th class="text-right">Số lượng</th>
+                  <th>Nguồn / Người nhận</th>
+                  <th>Ghi chú</th>
+                </tr>
+              </thead>
+              <tbody id="ledger-tbody"></tbody>
+            </table>
+            <div class="pagination-bar" id="ledger-pagination" style="display:none;"></div>
+          </div>
+        </section>

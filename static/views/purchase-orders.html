@@ -1,0 +1,55 @@
+        <!-- TAB 1.4: PURCHASE ORDERS & RECONCILIATION (ĐƠN MUA & ĐỐI SOÁT CHỐNG MUA DƯ) -->
+        <section class="view" id="view-po">
+          <!-- RECONCILIATION KPI SUMMARY STRIP -->
+          <section class="kpi-strip kpi-strip-4" style="margin-bottom:14px;">
+            <div class="kpi-card kpi-accent-blue">
+              <span class="kpi-label"><span class="dot dot-blue"></span> Đơn mua chờ đối soát</span>
+              <span class="kpi-value text-blue" id="po-kpi-pending">—</span>
+              <span class="kpi-sub" id="po-kpi-pending-sub">Đang chờ kiểm tra tồn kho</span>
+            </div>
+            <div class="kpi-card kpi-accent-red">
+              <span class="kpi-label"><span class="dot dot-danger"></span> Đơn có cảnh báo dư tồn</span>
+              <span class="kpi-value text-red" id="po-kpi-warn-pos">—</span>
+              <span class="kpi-sub" id="po-kpi-warn-pos-sub">Cần rà soát tránh mua dư / mua trùng</span>
+            </div>
+            <div class="kpi-card kpi-accent-amber">
+              <span class="kpi-label"><span class="dot dot-warn"></span> Dòng hàng cảnh báo</span>
+              <span class="kpi-value text-amber" id="po-kpi-warn-lines">—</span>
+              <span class="kpi-sub" id="po-kpi-warn-lines-sub">Kho còn nhiều hoặc đã có hàng về</span>
+            </div>
+            <div class="kpi-card kpi-accent-green">
+              <span class="kpi-label"><span class="dot dot-ok"></span> Đã duyệt / Đã chuyển nhập</span>
+              <span class="kpi-value text-green" id="po-kpi-approved">—</span>
+              <span class="kpi-sub" id="po-kpi-approved-sub">Đơn mua hợp lệ đã thông qua</span>
+            </div>
+          </section>
+
+          <div class="orders-layout">
+            <div class="orders-left">
+              <div class="card orders-list-card">
+                <div class="card-header-row">
+                  <div>
+                    <h3>Danh sách đơn mua hàng</h3>
+                    <span class="muted small" id="pos-count">0 đơn</span>
+                  </div>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-open-create-po">+ Tạo đơn mua</button>
+                </div>
+                <div class="chip-row" id="po-filter-chips" style="margin-bottom:10px;">
+                  <button class="chip active" data-pofilter="ALL">Tất cả</button>
+                  <button class="chip" data-pofilter="WARN">Có cảnh báo dư tồn</button>
+                  <button class="chip" data-pofilter="PENDING_AUDIT">Chờ duyệt</button>
+                  <button class="chip" data-pofilter="APPROVED">Đã duyệt</button>
+                </div>
+                <div id="pos-list" class="orders-list"></div>
+                <div class="pagination-bar" id="po-pagination" style="display:none;"></div>
+              </div>
+            </div>
+
+            <section class="picking-pane card" id="po-audit-pane">
+              <div class="empty-detail">
+                <h3>Chi Tiết Đơn Mua Hàng</h3>
+                <p>Tạo đơn mua mới bên trái hoặc chọn một đơn mua để đối soát tự động với <strong>Tồn kho hiện tại</strong>, <strong>Hàng đang sắp về</strong> và <strong>Đơn hàng chờ xuất</strong> — tránh đặt mua dư thừa.</p>
+              </div>
+            </section>
+          </div>
+        </section>

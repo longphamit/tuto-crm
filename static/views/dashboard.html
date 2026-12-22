@@ -1,0 +1,432 @@
+        <!-- TAB 0: UNIFIED DASHBOARD & MANAGER ANALYTICS (DEFAULT) -->
+        <section class="view active" id="view-dashboard">
+          <div class="dash-search-bar">
+            <div class="search-box-wrap" style="flex:1;">
+              <svg class="search-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input
+                type="text"
+                id="dash-quick-search"
+                class="search-input"
+                placeholder="Tra cứu nhanh sản phẩm, mã hàng hoặc vị trí Ô (gõ tên rồi nhấn Enter)..."
+                autocomplete="off"
+              />
+            </div>
+            <button class="btn btn-primary" id="btn-dash-search">Tìm vị trí Ô</button>
+          </div>
+
+          <div class="rep-toolbar card">
+            <div>
+              <h2 style="font-size:17px;margin-bottom:2px;">Tổng quan & Thống kê Quản lý Kho</h2>
+              <div class="muted small" id="rep-subtitle">Tổng hợp tồn kho, biến động nhập/xuất theo ngày & tháng, hàng sắp về, giai đoạn đơn hàng và công suất kệ.</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div class="chip-row" id="rep-period-chips" style="margin:0;">
+                <button type="button" class="chip" data-rperiod="today">Hôm nay</button>
+                <button type="button" class="chip" data-rperiod="this_week">Tuần này</button>
+                <button type="button" class="chip" data-rperiod="last_week">Tuần trước</button>
+                <button type="button" class="chip active" data-rperiod="this_month">Tháng này</button>
+                <button type="button" class="chip" data-rperiod="last_month">Tháng trước</button>
+              </div>
+              <input type="month" id="rep-month" class="text-input" style="width:155px;padding:6px 10px;" title="Chọn tháng bất kỳ trên lịch" />
+              <button class="btn btn-secondary btn-sm" id="btn-rep-refresh">Làm mới</button>
+              <button class="btn btn-primary btn-sm" id="btn-rep-print">In báo cáo (A4)</button>
+            </div>
+          </div>
+
+          <!-- DASHBOARD 2-TAB REPORT BAR -->
+          <div class="dash-report-tabs" id="dash-report-tabs">
+            <button type="button" class="dash-rtab active" data-drtab="current">Báo cáo hiện trạng</button>
+            <button type="button" class="dash-rtab" data-drtab="compare">Báo cáo so sánh từng tháng &amp; Biểu đồ</button>
+          </div>
+
+          <!-- ==================== TAB 1: BÁO CÁO HIỆN TRẠNG (BÁN HÀNG + MUA HÀNG + KHO) ==================== -->
+          <div class="dash-rtab-panel active" id="dash-sec-current">
+
+            <!-- PHẦN 1: BÁN HÀNG & ĐƠN HÀNG -->
+            <div id="cur-sec-sales" style="scroll-margin-top:64px;font-size:12px;font-weight:800;letter-spacing:0.6px;color:var(--primary);text-transform:uppercase;margin:4px 0 8px;">1. Bán hàng</div>
+
+            <section class="rep-kpi-grid" style="margin-bottom:14px;">
+              <button type="button" class="kpi-card kpi-accent-blue" id="btn-cur-orders-total" style="text-align:left;cursor:pointer;">
+                <span class="kpi-label"><span class="dot dot-blue"></span> Đơn hàng trong kỳ</span>
+                <span class="kpi-value text-blue" id="rep-kpi-ord-period">—</span>
+                <span class="kpi-sub" id="rep-kpi-ord-period-sub">—</span>
+              </button>
+              <button type="button" class="kpi-card kpi-accent-red" id="btn-cur-orders-overdue" style="text-align:left;cursor:pointer;" title="Bấm để xem danh sách các đơn giao trễ hạn">
+                <span class="kpi-label"><span class="dot dot-danger"></span> Đơn giao trễ hạn</span>
+                <span class="kpi-value text-red" id="rep-kpi-overdue">—</span>
+                <span class="kpi-sub" id="rep-kpi-overdue-sub">—</span>
+              </button>
+              <button type="button" class="kpi-card kpi-accent-amber" id="btn-cur-orders-stuck" style="text-align:left;cursor:pointer;">
+                <span class="kpi-label"><span class="dot dot-warn"></span> Đơn bị kẹt (Hết / Chờ nhập)</span>
+                <span class="kpi-value text-amber" id="rep-kpi-stuck-cur">—</span>
+                <span class="kpi-sub" id="rep-kpi-stuck-cur-sub">—</span>
+              </button>
+              <button type="button" class="kpi-card kpi-accent-green" id="btn-cur-orders-ontime" style="text-align:left;cursor:pointer;" title="Bấm để xem danh sách đơn hàng trong kỳ">
+                <span class="kpi-label"><span class="dot dot-ok"></span> Tỷ lệ giao đúng hạn</span>
+                <span class="kpi-value text-green" id="rep-kpi-ontime">—</span>
+                <span class="kpi-sub" id="rep-kpi-ontime-sub">—</span>
+              </button>
+              <button type="button" class="kpi-card kpi-accent-blue" id="btn-cur-orders-completed" style="text-align:left;cursor:pointer;" title="Bấm để xem các đơn đã hoàn thành">
+                <span class="kpi-label"><span class="dot dot-blue"></span> Tỷ lệ hoàn thành đơn</span>
+                <span class="kpi-value text-blue" id="rep-kpi-completion">—</span>
+                <span class="kpi-sub" id="rep-kpi-completion-sub">—</span>
+              </button>
+              <div class="kpi-card kpi-accent-amber" title="Thời gian xử lý trung bình từ lúc tạo đơn đến xuất kho / giao hàng">
+                <span class="kpi-label"><span class="dot dot-warn"></span> TG xử lý TB (Xuất / Giao)</span>
+                <span class="kpi-value" id="rep-kpi-leadtime">—</span>
+                <span class="kpi-sub" id="rep-kpi-leadtime-sub">—</span>
+              </div>
+            </section>
+
+            <div class="card" style="margin-bottom:14px;">
+              <div class="card-header-row">
+                <div>
+                  <h3>Đơn hàng đang bị kẹt cần xử lý ngay</h3>
+                  <div class="muted small">Tách rõ 2 trường hợp: <strong>Hàng đã hết</strong> và <strong>Hàng đang chờ nhập</strong></div>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="btn-rep-go-orders">Mở Phiếu xuất kho</button>
+              </div>
+              <div id="rep-bottlenecks-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+            </div>
+
+            <div class="card" style="margin-bottom:18px;">
+              <div id="rep-order-stages-grid" class="stage-stats-grid"></div>
+            </div>
+
+            <!-- PHẦN 2: MUA HÀNG & NHÀ CUNG CẤP -->
+            <div id="cur-sec-purchasing" style="scroll-margin-top:64px;font-size:12px;font-weight:800;letter-spacing:0.6px;color:#16a34a;text-transform:uppercase;margin:4px 0 8px;">2. Mua hàng &amp; Nhà cung cấp</div>
+
+            <section class="kpi-strip kpi-strip-4" style="margin-bottom:14px;">
+              <button type="button" class="kpi-card kpi-accent-blue" id="btn-rep-go-po" style="text-align:left;cursor:pointer;">
+                <span class="kpi-label"><span class="dot dot-blue"></span> Đơn mua chờ đối soát</span>
+                <span class="kpi-value text-blue" id="rep-po-pending">—</span>
+                <span class="kpi-sub">Bấm để mở trang Đối soát đơn mua</span>
+              </button>
+              <button type="button" class="kpi-card kpi-accent-red" id="btn-rep-po-warn" style="text-align:left;cursor:pointer;">
+                <span class="kpi-label"><span class="dot dot-danger"></span> Đơn cảnh báo dư tồn</span>
+                <span class="kpi-value text-red" id="rep-po-warn">—</span>
+                <span class="kpi-sub" id="rep-po-warn-lines">—</span>
+              </button>
+              <button type="button" class="kpi-card kpi-accent-amber" id="btn-ov-incoming" style="text-align:left;cursor:pointer;">
+                <span class="kpi-label"><span class="dot dot-warn"></span> Hàng sắp về (Chờ nhập)</span>
+                <span class="kpi-value text-amber" id="rep-kpi-incoming">—</span>
+                <span class="kpi-sub" id="rep-kpi-incoming-sub">—</span>
+              </button>
+              <div class="kpi-card kpi-accent-green">
+                <span class="kpi-label"><span class="dot dot-ok"></span> Nhập kho (Tháng / Hôm nay)</span>
+                <span class="kpi-value text-green" id="rep-kpi-in">—</span>
+                <span class="kpi-sub" id="rep-kpi-in-sub">—</span>
+              </div>
+            </section>
+
+            <div class="card" style="margin-bottom:14px;">
+              <div class="card-header-row">
+                <div>
+                  <h3>Danh sách đơn mua trong tháng</h3>
+                  <div class="muted small" id="rep-po-month-meta">Các đơn đề nghị mua hàng lập trong kỳ báo cáo</div>
+                </div>
+                <button class="btn btn-primary btn-sm" id="btn-rep-po-all">Mở Đơn mua</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Mã đơn mua</th>
+                      <th>Nhà cung cấp</th>
+                      <th>Ngày lập</th>
+                      <th class="text-right">SL</th>
+                      <th>Đối soát</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody id="rep-po-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card" style="margin-bottom:18px;">
+              <div class="card-header-row">
+                <div>
+                  <h3>Thống kê mua hàng theo Nhà cung cấp</h3>
+                  <div class="muted small">Tổng hợp lượng nhập trong kỳ, hàng sắp về và đơn mua đang mở</div>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="btn-rep-go-receipts">Phiếu nhập</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Nhà cung cấp</th>
+                      <th class="text-right">Lượt nhập</th>
+                      <th class="text-right">SL đã nhập</th>
+                      <th class="text-right">SL sắp về</th>
+                      <th class="text-right">Đơn mua</th>
+                    </tr>
+                  </thead>
+                  <tbody id="rep-supplier-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- PHẦN 3: KHO HÀNG & SỨC CHỨA -->
+            <div id="cur-sec-warehouse" style="scroll-margin-top:64px;font-size:12px;font-weight:800;letter-spacing:0.6px;color:#d97706;text-transform:uppercase;margin:4px 0 8px;">3. Kho hàng &amp; Sức chứa</div>
+
+            <section class="rep-kpi-grid" style="margin-bottom:14px;">
+              <button type="button" class="kpi-card kpi-accent-green" id="btn-rep-kpi-cap" style="text-align:left;cursor:pointer;">
+                <span class="kpi-label"><span class="dot dot-ok"></span> Công suất Kệ / Ô kho (12 Kệ)</span>
+                <span class="kpi-value" id="rep-kpi-cap">—</span>
+                <span class="kpi-sub" id="rep-kpi-cap-sub">—</span>
+              </button>
+              <button type="button" class="kpi-card kpi-accent-blue" id="btn-rep-kpi-slow" style="text-align:left;cursor:pointer;" title="Bấm để xem danh sách hàng tồn chưa xuất trong tháng">
+                <span class="kpi-label"><span class="dot dot-blue"></span> Hàng tồn chưa xuất trong tháng</span>
+                <span class="kpi-value text-blue" id="rep-kpi-slow">—</span>
+                <span class="kpi-sub" id="rep-kpi-slow-sub">—</span>
+              </button>
+              <button type="button" class="kpi-card kpi-accent-amber" id="btn-rep-kpi-wh-restock" style="text-align:left;cursor:pointer;" title="Bấm để xem danh sách hàng cần nhập bổ sung">
+                <span class="kpi-label"><span class="dot dot-warn"></span> Cần nhập bổ sung</span>
+                <span class="kpi-value text-amber" id="rep-kpi-wh-restock">—</span>
+                <span class="kpi-sub" id="rep-kpi-wh-restock-sub">—</span>
+              </button>
+              <button type="button" class="kpi-card kpi-accent-red" id="btn-rep-kpi-wh-exp-req" style="text-align:left;cursor:pointer;" title="Bấm để mở danh sách Phiếu yêu cầu xuất kho">
+                <span class="kpi-label"><span class="dot dot-danger"></span> Yêu cầu xuất kho (Đang chờ)</span>
+                <span class="kpi-value text-red" id="rep-kpi-wh-exp-req">—</span>
+                <span class="kpi-sub" id="rep-kpi-wh-exp-req-sub">—</span>
+              </button>
+              <button type="button" class="kpi-card kpi-accent-green" id="btn-rep-kpi-wh-imp-req" style="text-align:left;cursor:pointer;" title="Bấm để mở danh sách Phiếu nhập kho">
+                <span class="kpi-label"><span class="dot dot-ok"></span> Yêu cầu nhập kho (Đang chờ)</span>
+                <span class="kpi-value text-green" id="rep-kpi-wh-imp-req">—</span>
+                <span class="kpi-sub" id="rep-kpi-wh-imp-req-sub">—</span>
+              </button>
+              <button type="button" class="kpi-card kpi-accent-blue" id="btn-rep-kpi-wh-out-month" style="text-align:left;cursor:pointer;" title="Bấm để xem Sổ Xuất kho trong tháng">
+                <span class="kpi-label"><span class="dot dot-blue"></span> Sản phẩm đã xuất trong tháng</span>
+                <span class="kpi-value text-blue" id="rep-kpi-wh-out-month">—</span>
+                <span class="kpi-sub" id="rep-kpi-wh-out-month-sub">—</span>
+              </button>
+            </section>
+
+            <div class="card" style="margin-bottom:14px;">
+              <div class="card-header-row">
+                <div>
+                  <h3>Tỷ trọng Xuất / Nhập trong kỳ</h3>
+                  <div class="muted small" id="rep-pie-sub">Tỷ lệ % giữa tổng SL nhập và tổng SL xuất</div>
+                </div>
+              </div>
+              <div id="rep-pie-wrap" style="display:flex;align-items:center;justify-content:center;gap:28px;min-height:175px;flex-wrap:wrap;padding:6px 0;"></div>
+            </div>
+
+            <!-- THỐNG KÊ HÀNG TỒN LÂU NGÀY & HÀNG ÍT XUẤT KHO -->
+            <div class="card" style="margin-bottom:14px;" id="rep-aging-card">
+              <div class="card-header-row" style="flex-wrap:wrap;gap:10px;">
+                <div>
+                  <h3>Hàng tồn lâu ngày &amp; Ít xuất kho (Bán chậm)</h3>
+                  <div class="muted small" id="rep-aging-sub">Phân loại sản phẩm còn tồn kho theo thời gian từ lần xuất gần nhất (1 tháng, 3 tháng, 6 tháng, trên 1 năm) và mức độ luân chuyển</div>
+                </div>
+                <div class="chip-row" id="rep-aging-chips">
+                  <button type="button" class="chip active" data-aging="all_aged">Tồn lâu (≥1T)</button>
+                  <button type="button" class="chip" data-aging="1m">1 – 3 tháng</button>
+                  <button type="button" class="chip chip-warn" data-aging="3m">3 – 6 tháng</button>
+                  <button type="button" class="chip chip-warn" data-aging="6m">6 – 12 tháng</button>
+                  <button type="button" class="chip chip-danger" data-aging="1y">Trên 1 năm / Chưa xuất</button>
+                  <button type="button" class="chip" data-aging="low_out">Ít xuất nhất</button>
+                </div>
+              </div>
+
+              <section class="kpi-strip kpi-strip-4" style="margin:10px 0 12px;" id="rep-aging-buckets">
+                <button type="button" class="kpi-card kpi-accent-blue" data-aging-card="1m" style="text-align:left;cursor:pointer;">
+                  <span class="kpi-label"><span class="dot dot-blue"></span> Tồn 1 – 3 tháng</span>
+                  <span class="kpi-value text-blue" id="rep-age-1m">—</span>
+                  <span class="kpi-sub" id="rep-age-1m-sub">—</span>
+                </button>
+                <button type="button" class="kpi-card kpi-accent-amber" data-aging-card="3m" style="text-align:left;cursor:pointer;">
+                  <span class="kpi-label"><span class="dot dot-warn"></span> Tồn 3 – 6 tháng</span>
+                  <span class="kpi-value text-amber" id="rep-age-3m">—</span>
+                  <span class="kpi-sub" id="rep-age-3m-sub">—</span>
+                </button>
+                <button type="button" class="kpi-card kpi-accent-amber" data-aging-card="6m" style="text-align:left;cursor:pointer;">
+                  <span class="kpi-label"><span class="dot dot-warn"></span> Tồn 6 – 12 tháng</span>
+                  <span class="kpi-value text-amber" id="rep-age-6m">—</span>
+                  <span class="kpi-sub" id="rep-age-6m-sub">—</span>
+                </button>
+                <button type="button" class="kpi-card kpi-accent-red" data-aging-card="1y" style="text-align:left;cursor:pointer;">
+                  <span class="kpi-label"><span class="dot dot-danger"></span> Trên 1 năm / Chưa xuất</span>
+                  <span class="kpi-value text-red" id="rep-age-1y">—</span>
+                  <span class="kpi-sub" id="rep-age-1y-sub">—</span>
+                </button>
+              </section>
+
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Sản phẩm</th>
+                      <th>Vị trí Ô</th>
+                      <th class="text-right">Tồn kho</th>
+                      <th>Xuất gần nhất</th>
+                      <th class="text-right">Xuất 90 ngày / Năm</th>
+                      <th>Mốc tồn lâu</th>
+                    </tr>
+                  </thead>
+                  <tbody id="rep-aging-tbody"></tbody>
+                </table>
+              </div>
+              <div class="pagination-bar" id="rep-aging-pagination" style="display:none;margin-top:8px;"></div>
+            </div>
+
+            <div class="dash-grid-2">
+              <div class="card">
+                <div class="card-header-row">
+                  <div>
+                    <h3>Tỷ lệ lấp đầy 12 Kệ kho (A1–E3)</h3>
+                    <div class="muted small">Theo dõi sức chứa để điều phối cất hàng hợp lý</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" id="btn-rep-go-map">Mở sơ đồ kệ</button>
+                </div>
+                <div id="rep-rack-util-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-header-row">
+                  <div>
+                    <h3>Tổng hợp tồn kho &amp; Nhập/Xuất theo từng Kho</h3>
+                    <div class="muted small">Phân tích theo cơ cấu kho quản lý</div>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Tên kho</th>
+                        <th class="text-right">Số SP</th>
+                        <th class="text-right">Tồn dương</th>
+                        <th class="text-right">Cần nhập</th>
+                        <th class="text-right">Nhập tháng</th>
+                        <th class="text-right">Xuất tháng</th>
+                      </tr>
+                    </thead>
+                    <tbody id="rep-wh-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==================== TAB 2: BÁO CÁO SO SÁNH TỪNG THÁNG & BIỂU ĐỒ ==================== -->
+          <div class="dash-rtab-panel" id="dash-sec-compare">
+
+            <!-- BIỂU ĐỒ CỘT SO SÁNH 12 THÁNG: NHẬP/XUẤT & ĐƠN BÁN/ĐƠN MUA -->
+            <div class="dash-grid-2" style="margin-bottom:14px;">
+              <div class="card">
+                <div class="card-header-row">
+                  <div>
+                    <h3 id="rep-monthly-title">So sánh SL Nhập / Xuất 12 tháng</h3>
+                    <div class="muted small">Bấm vào cột tháng để chuyển kỳ báo cáo</div>
+                  </div>
+                  <div style="display:flex;gap:12px;font-size:12px;">
+                    <span style="display:inline-flex;align-items:center;gap:5px;"><span style="width:10px;height:10px;border-radius:2px;background:#16a34a;display:inline-block;"></span> Nhập</span>
+                    <span style="display:inline-flex;align-items:center;gap:5px;"><span style="width:10px;height:10px;border-radius:2px;background:#dc2626;display:inline-block;"></span> Xuất</span>
+                  </div>
+                </div>
+                <div id="rep-monthly-chart" class="rep-chart-wrap" style="height:185px;"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-header-row">
+                  <div>
+                    <h3 id="rep-monthly-orders-title">So sánh số lượng Đơn bán / Đơn mua 12 tháng</h3>
+                    <div class="muted small">Bấm vào cột tháng để chuyển kỳ báo cáo</div>
+                  </div>
+                  <div style="display:flex;gap:12px;font-size:12px;flex-shrink:0;">
+                    <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;"><span style="width:10px;height:10px;border-radius:2px;background:#2563eb;display:inline-block;flex-shrink:0;"></span> Đơn bán</span>
+                    <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;"><span style="width:10px;height:10px;border-radius:2px;background:#f97316;display:inline-block;flex-shrink:0;"></span> Đơn mua</span>
+                  </div>
+                </div>
+                <div id="rep-monthly-orders-chart" class="rep-chart-wrap" style="height:185px;"></div>
+              </div>
+            </div>
+
+            <!-- BIỂU ĐỒ NHẬP/XUẤT THEO NGÀY -->
+            <div class="card" style="margin-bottom:14px;">
+              <div class="card-header-row">
+                <div>
+                  <h3>Biểu đồ Nhập / Xuất theo ngày trong tháng</h3>
+                  <div class="muted small" id="rep-chart-sub">Di chuột vào từng cột ngày để xem số lượng chi tiết</div>
+                </div>
+                <div style="display:flex;gap:14px;font-size:12px;">
+                  <span style="display:inline-flex;align-items:center;gap:5px;"><span style="width:10px;height:10px;border-radius:2px;background:#16a34a;display:inline-block;"></span> Nhập kho</span>
+                  <span style="display:inline-flex;align-items:center;gap:5px;"><span style="width:10px;height:10px;border-radius:2px;background:#dc2626;display:inline-block;"></span> Xuất kho</span>
+                </div>
+              </div>
+              <div id="rep-daily-chart" class="rep-chart-wrap"></div>
+            </div>
+
+            <!-- SO SÁNH KẸT ĐƠN vs ĐƠN TRỄ HẠN QUA CÁC THÁNG -->
+            <div class="dash-grid-2" style="margin-bottom:14px;">
+              <div class="card">
+                <div class="card-header-row">
+                  <div>
+                    <h3>Tình trạng kẹt đơn: Tháng này vs Các tháng trước</h3>
+                    <div class="muted small" id="rep-stuck-mom-sub">So sánh số đơn bị kẹt thiếu hàng qua 6 tháng gần nhất</div>
+                  </div>
+                </div>
+                <div id="rep-stuck-mom-box" style="margin-bottom:10px;"></div>
+                <div id="rep-stuck-trend-chart" class="rep-chart-wrap" style="height:120px;padding-top:8px;"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-header-row">
+                  <div>
+                    <h3>Thống kê đơn giao trễ hạn theo các tháng</h3>
+                    <div class="muted small">So sánh số đơn trễ hạn giao qua 6 tháng gần nhất</div>
+                  </div>
+                </div>
+                <div id="rep-overdue-mom-box" style="margin-bottom:10px;"></div>
+                <div id="rep-overdue-trend-chart" class="rep-chart-wrap" style="height:120px;padding-top:8px;"></div>
+              </div>
+            </div>
+
+            <!-- TOP XUẤT vs TOP NHẬP TRONG THÁNG -->
+            <div class="dash-grid-2">
+              <div class="card">
+                <div class="card-header-row">
+                  <div>
+                    <h3>Top sản phẩm XUẤT nhiều nhất trong tháng</h3>
+                    <div class="muted small">Nhóm hàng tiêu thụ / xuất dùng nhiều nhất</div>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Sản phẩm</th>
+                        <th class="text-right">Lượt</th>
+                        <th class="text-right">Tổng SL xuất</th>
+                      </tr>
+                    </thead>
+                    <tbody id="rep-top-out-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header-row">
+                  <div>
+                    <h3>Top sản phẩm NHẬP nhiều nhất trong tháng</h3>
+                    <div class="muted small">Nhóm hàng nhập kho khối lượng lớn trong kỳ</div>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Sản phẩm</th>
+                        <th class="text-right">Lượt</th>
+                        <th class="text-right">Tổng SL nhập</th>
+                      </tr>
+                    </thead>
+                    <tbody id="rep-top-in-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>

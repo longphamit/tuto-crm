@@ -1,0 +1,70 @@
+        <!-- TAB 1.8: DEDICATED ORDERS LIST (DANH SÁCH ĐƠN HÀNG) -->
+        <section class="view" id="view-orders-list">
+          <div class="rep-toolbar card">
+            <div>
+              <h2 style="font-size:17px;margin-bottom:2px;">Đơn bán & Theo dõi Giao vận</h2>
+              <div class="muted small">Quản lý toàn bộ đơn hàng qua 5 giai đoạn: Chờ xuất kho → Đã giao shipper → Đang vận chuyển → Đã giao tới người nhận → Hoàn thành.</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-secondary btn-sm" id="btn-ol-refresh">Làm mới</button>
+              <button class="btn btn-primary btn-sm" id="btn-ol-new">+ Tạo đơn hàng mới</button>
+            </div>
+          </div>
+
+          <section class="rep-kpi-grid" style="margin-bottom:14px;">
+            <div class="kpi-card kpi-accent-green">
+              <span class="kpi-label"><span class="dot dot-ok"></span> Tỷ lệ giao đúng hạn</span>
+              <span class="kpi-value text-green" id="ol-kpi-ontime">—</span>
+              <span class="kpi-sub" id="ol-kpi-ontime-sub">—</span>
+            </div>
+            <div class="kpi-card kpi-accent-blue">
+              <span class="kpi-label"><span class="dot dot-blue"></span> Tỷ lệ hoàn thành đơn</span>
+              <span class="kpi-value text-blue" id="ol-kpi-completion">—</span>
+              <span class="kpi-sub" id="ol-kpi-completion-sub">—</span>
+            </div>
+            <div class="kpi-card kpi-accent-amber">
+              <span class="kpi-label"><span class="dot dot-warn"></span> TG xử lý TB (Xuất / Giao)</span>
+              <span class="kpi-value" id="ol-kpi-leadtime">—</span>
+              <span class="kpi-sub" id="ol-kpi-leadtime-sub">—</span>
+            </div>
+          </section>
+
+          <div id="ol-stages-grid" class="stage-stats-grid" style="margin-bottom:14px;"></div>
+
+          <div class="card">
+            <div class="card-header-row" style="gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:240px;">
+                <input type="text" id="ol-search" class="text-input" placeholder="Tìm theo mã đơn, khách hàng, shipper, mã vận đơn..." style="max-width:380px;" />
+              </div>
+              <div class="chip-row" id="ol-stage-chips">
+                <button class="chip active" data-olstage="ALL">Tất cả</button>
+                <button class="chip chip-danger" data-olstage="OVERDUE">Trễ hạn</button>
+                <button class="chip chip-warn" data-olstage="STUCK">Bị kẹt (Thiếu hàng)</button>
+                <button class="chip" data-olstage="PENDING_EXPORT">Chờ xuất kho</button>
+                <button class="chip" data-olstage="HANDED_TO_SHIPPER">Đã giao shipper</button>
+                <button class="chip" data-olstage="IN_TRANSIT">Đang vận chuyển</button>
+                <button class="chip" data-olstage="DELIVERED">Đã giao</button>
+                <button class="chip" data-olstage="COMPLETED">Hoàn thành</button>
+              </div>
+            </div>
+
+            <div id="ol-active-filter-bar" style="display:none;margin-top:8px;"></div>
+
+            <div class="table-wrap" style="margin-top:10px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Đơn hàng / Khách hàng</th>
+                    <th>Mốc thời gian</th>
+                    <th class="text-right">SL</th>
+                    <th>Giai đoạn hiện tại → Tiếp theo</th>
+                    <th>Tình trạng kho</th>
+                    <th>Shipper / Vận đơn</th>
+                  </tr>
+                </thead>
+                <tbody id="ol-tbody"></tbody>
+              </table>
+            </div>
+            <div class="pagination-bar" id="ol-pagination" style="display:none;margin-top:8px;"></div>
+          </div>
+        </section>

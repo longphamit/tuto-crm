@@ -8,7 +8,13 @@
     items: [],
     total: 0,
     page: 1,
-    pageSize: 20,
+    pageSize: 30,
+    olPage: 1,
+    ledgerPage: 1,
+    ledgerAll: [],
+    ordersPage: 1,
+    poPage: 1,
+    receiptsPage: 1,
     selectedCode: null,
     selectedItem: null,
     bins: [],
@@ -45,6 +51,8 @@
     reportData: null,
     repPeriod: "this_month",
     repOrderStageFilter: "ALL",
+    agingFilter: "all_aged",
+    agingPage: 1,
     dashTab: "out",
     dashData: null,
   };
@@ -63,6 +71,31 @@
   function fmtVnd(n) {
     if (n === null || n === undefined || Number.isNaN(Number(n))) return "0 ₫";
     return `${Math.round(Number(n)).toLocaleString("vi-VN")} ₫`;
+  }
+
+  const LIST_PAGE_SIZE = 30;
+  function renderPager(containerId, curPage, totalItems, pageSize, onPageChange) {
+    const el = $(containerId);
+    if (!el) return;
+    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+    if (totalItems <= pageSize) {
+      el.style.display = "none";
+      el.innerHTML = "";
+      return;
+    }
+    const safePage = Math.min(Math.max(1, curPage), totalPages);
+    const from = (safePage - 1) * pageSize + 1;
+    const to = Math.min(safePage * pageSize, totalItems);
+    el.style.display = "flex";
+    el.innerHTML = `
+      <button type="button" class="btn btn-secondary btn-sm" data-pg-prev ${safePage <= 1 ? "disabled" : ""}>Trước</button>
+      <span class="muted small">Trang <strong>${safePage}</strong> / ${totalPages} (${fmtNum(from)}–${fmtNum(to)} / ${fmtNum(totalItems)})</span>
+      <button type="button" class="btn btn-secondary btn-sm" data-pg-next ${safePage >= totalPages ? "disabled" : ""}>Sau</button>
+    `;
+    const prevBtn = el.querySelector("[data-pg-prev]");
+    const nextBtn = el.querySelector("[data-pg-next]");
+    if (prevBtn) prevBtn.addEventListener("click", () => { if (safePage > 1) onPageChange(safePage - 1); });
+    if (nextBtn) nextBtn.addEventListener("click", () => { if (safePage < totalPages) onPageChange(safePage + 1); });
   }
 
   function fmtDate(d) {
@@ -207,6 +240,7 @@
     $("btn-page-next").disabled = state.page >= totalPages;
 
     renderResultsList();
+    if (state.tab === "search") syncUrlFromState({ replace: true });
 
     if (state.items.length === 0) {
       state.selectedCode = null;
@@ -261,6 +295,7 @@
 
   async function selectItem(code) {
     state.selectedCode = code;
+    syncDetailUrl("search", code, window.location.pathname === "/products");
     document.querySelectorAll(".result-item").forEach((el) => {
       el.classList.toggle("selected", el.dataset.code === code);
     });
@@ -474,6 +509,34 @@
     renderBinInspector();
   }
 
+  function openMapDrawer() {
+    const drawer = $("map-drawer");
+    const backdrop = $("map-drawer-backdrop");
+    if (drawer) {
+      drawer.classList.add("open");
+      drawer.setAttribute("aria-hidden", "false");
+    }
+    if (backdrop) backdrop.classList.add("open");
+  }
+
+  function closeMapDrawer() {
+    const drawer = $("map-drawer");
+    const backdrop = $("map-drawer-backdrop");
+    if (drawer) {
+      drawer.classList.remove("open");
+      drawer.setAttribute("aria-hidden", "true");
+    }
+    if (backdrop) backdrop.classList.remove("open");
+  }
+
+  if ($("btn-close-map-drawer")) $("btn-close-map-drawer").addEventListener("click", closeMapDrawer);
+  if ($("map-drawer-backdrop")) $("map-drawer-backdrop").addEventListener("click", closeMapDrawer);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("map-drawer") && $("map-drawer").classList.contains("open")) {
+      closeMapDrawer();
+    }
+  });
+
   function renderFloorplan() {
     const canvas = $("floorplan-canvas");
     if (!canvas) return;
@@ -505,8 +568,12 @@
     canvas.querySelectorAll("[data-rack-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.selectedRackId = btn.dataset.rackId;
+        state.selectedBin = null;
         renderFloorplan();
         renderRackMatrix();
+        renderBinInspector();
+        openMapDrawer();
+        syncUrlFromState({ replace: false });
       });
     });
   }
@@ -517,6 +584,8 @@
     const rk = state.racks.find((r) => r.id === state.selectedRackId) || state.racks[0];
     if (!rk) return;
     state.selectedRackId = rk.id;
+    if ($("map-drawer-title")) $("map-drawer-title").textContent = `${rk.label} — ${rk.desc}`;
+    if ($("map-drawer-sub")) $("map-drawer-sub").textContent = `Khu vực: ${rk.zone} • ${rk.rows} tầng × ${rk.cols} ô = ${rk.total_cells} ô (đang dùng ${rk.occupied_cells} ô)`;
 
     // Render from top tier (T{rows}) down to bottom tier (T01)
     let rowsHtml = "";
@@ -583,6 +652,9 @@
         state.selectedBin = btn.dataset.cellBin;
         renderRackMatrix();
         renderBinInspector();
+        syncUrlFromState({ replace: false });
+        const insp = $("bin-inspector");
+        if (insp) insp.scrollIntoView({ behavior: "smooth", block: "nearest" });
       });
     });
   }
@@ -821,17 +893,38 @@
     const params = new URLSearchParams({
       type: state.ledgerType,
       q: state.ledgerQ,
-      limit: "200",
+      limit: "500",
     });
     const data = await api(`/api/transactions?${params.toString()}`);
+    state.ledgerAll = data.transactions || [];
+    state.ledgerPage = 1;
+    if (state.tab === "ledger") syncUrlFromState({ replace: true });
+    renderLedgerPage();
+  }
+
+  function renderLedgerPage() {
+    const all = state.ledgerAll || [];
     const tbody = $("ledger-tbody");
-    if (!data.transactions.length) {
-      tbody.innerHTML = `<tr><td colspan="8" class="empty-tx">Chưa có phiếu nhập/xuất nào phù hợp.</td></tr>`;
+    if (!all.length) {
+      tbody.innerHTML = `<tr><td colspan="7" class="empty-tx">Chưa có phiếu nhập/xuất nào phù hợp.</td></tr>`;
+      renderPager("ledger-pagination", 1, 0, LIST_PAGE_SIZE, () => {});
       return;
     }
-    tbody.innerHTML = data.transactions
+    const totalPages = Math.max(1, Math.ceil(all.length / LIST_PAGE_SIZE));
+    if (state.ledgerPage > totalPages) state.ledgerPage = totalPages;
+    const start = (state.ledgerPage - 1) * LIST_PAGE_SIZE;
+    const pageRows = all.slice(start, start + LIST_PAGE_SIZE);
+
+    tbody.innerHTML = pageRows
       .map(
-        (t) => `
+        (t) => {
+          const refLinkHtml =
+            t.ref_type === "order" && t.ref_id
+              ? `<div style="margin-top:4px;"><button type="button" class="btn btn-secondary btn-sm" data-ledger-order="${t.ref_id}" style="padding:2px 8px;font-size:11.5px;">Phiếu xuất ${esc(t.ref_code)} →</button></div>`
+              : t.ref_type === "receipt" && t.ref_id
+              ? `<div style="margin-top:4px;"><button type="button" class="btn btn-secondary btn-sm" data-ledger-receipt="${t.ref_id}" style="padding:2px 8px;font-size:11.5px;">Phiếu nhập ${esc(t.ref_code)} →</button></div>`
+              : "";
+          return `
         <tr>
           <td><strong>${fmtDate(t.tx_date)}</strong></td>
           <td>
@@ -839,18 +932,54 @@
               ${t.tx_type === "IN" ? "Nhập kho" : "Xuất kho"}
             </span>
           </td>
-          <td><span class="ri-code">${esc(t.item_code)}</span></td>
-          <td><strong>${esc(t.item_name)}</strong></td>
+          <td>
+            <div class="ol-title-link" data-ledger-item="${esc(t.item_code)}" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;cursor:pointer;" title="Bấm để xem chi tiết sản phẩm">
+              <span class="ri-code">${esc(t.item_code)}</span>
+              <strong class="ol-customer-name">${esc(t.item_name)}</strong>
+            </div>
+          </td>
           <td>${t.bin_location ? `<span class="bin-pill">${esc(t.bin_location)}</span>` : "—"}</td>
           <td class="text-right ${t.tx_type === "IN" ? "tx-qty-in" : "tx-qty-out"}">
             ${t.tx_type === "IN" ? "+" : "-"}${fmtNum(t.quantity)} ${esc(t.unit)}
           </td>
           <td>${esc(t.partner || "—")}</td>
-          <td>${esc(t.note || "—")}</td>
+          <td>
+            <div>${esc(t.note || "—")}</div>
+            ${refLinkHtml}
+          </td>
         </tr>
-      `
+      `;
+        }
       )
       .join("");
+
+    tbody.querySelectorAll("[data-ledger-order]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = Number(btn.dataset.ledgerOrder);
+        state.selectedOrderId = id;
+        state.orderStageFilter = "ALL";
+        switchTab("orders");
+      });
+    });
+    tbody.querySelectorAll("[data-ledger-receipt]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = Number(btn.dataset.ledgerReceipt);
+        state.selectedReceiptId = id;
+        switchTab("receipts");
+      });
+    });
+    tbody.querySelectorAll("[data-ledger-item]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const code = el.dataset.ledgerItem;
+        state.selectedCode = code;
+        switchTab("search");
+        selectItem(code);
+      });
+    });
+    renderPager("ledger-pagination", state.ledgerPage, all.length, LIST_PAGE_SIZE, (p) => {
+      state.ledgerPage = p;
+      renderLedgerPage();
+    });
   }
 
   // --- Modals ---
@@ -860,6 +989,10 @@
 
   function closeModal(id) {
     $(id).classList.remove("open");
+    if (id === "modal-order-detail" && /^\/sales-orders\/\d+\/?$/.test(window.location.pathname)) {
+      const backUrl = buildUrlForState(state.tab, null);
+      window.history.replaceState({ tab: state.tab }, "", backUrl);
+    }
   }
 
   function openTxModal(item, type) {
@@ -923,7 +1056,7 @@
   const TAB_TITLES = {
     dashboard: "Tổng quan (Dashboard)",
     reports: "Thống kê quản lý",
-    search: "Tra cứu & Tồn kho",
+    search: "Sản phẩm",
     po: "Đơn mua",
     receipts: "Phiếu nhập kho",
     putaway: "Xếp hàng vào ô",
@@ -933,8 +1066,99 @@
     ledger: "Sổ theo dõi Nhập / Xuất",
   };
 
-  function switchTab(tab) {
+  const TAB_ROUTES = {
+    dashboard: "/dashboard",
+    reports: "/dashboard",
+    search: "/products",
+    "orders-list": "/sales-orders",
+    po: "/purchase-orders",
+    orders: "/export-slips",
+    receipts: "/import-slips",
+    putaway: "/putaway",
+    map: "/warehouse-map",
+    ledger: "/ledger",
+  };
+
+  const ROUTE_TO_TAB = {
+    "/": "dashboard",
+    "/dashboard": "dashboard",
+    "/products": "search",
+    "/sales-orders": "orders-list",
+    "/purchase-orders": "po",
+    "/export-slips": "orders",
+    "/import-slips": "receipts",
+    "/putaway": "putaway",
+    "/warehouse-map": "map",
+    "/ledger": "ledger",
+  };
+
+  function buildUrlForState(tab, explicitDetailId) {
+    const base = TAB_ROUTES[tab] || "/dashboard";
+    let detailId = explicitDetailId;
+    if (detailId === undefined) {
+      if (tab === "search" && state.selectedCode) detailId = state.selectedCode;
+      else if (tab === "orders" && state.selectedOrderId) detailId = state.selectedOrderId;
+      else if (tab === "receipts" && state.selectedReceiptId) detailId = state.selectedReceiptId;
+      else if (tab === "po" && state.selectedPoId) detailId = state.selectedPoId;
+      else if (tab === "putaway" && state.selectedPutawayId) detailId = state.selectedPutawayId;
+    }
+    const path = detailId != null && detailId !== "" ? `${base}/${encodeURIComponent(String(detailId))}` : base;
+
+    const p = new URLSearchParams();
+    if (tab === "dashboard" || tab === "reports") {
+      if (state.repPeriod && state.repPeriod !== "this_month") p.set("period", state.repPeriod);
+      const mVal = $("rep-month") && $("rep-month").value ? $("rep-month").value : "";
+      if (state.repPeriod === "custom_month" && mVal) p.set("month", mVal);
+      const cmpActive = document.querySelector('#dash-report-tabs .dash-rtab[data-drtab="compare"]')?.classList.contains("active");
+      if (cmpActive) p.set("view", "compare");
+    } else if (tab === "search") {
+      if (state.status && state.status !== "all") p.set("status", state.status);
+      if (state.warehouse && state.warehouse !== "all") p.set("warehouse", state.warehouse);
+      if (state.q && state.q.trim()) p.set("q", state.q.trim());
+    } else if (tab === "orders-list") {
+      if (state.olStageFilter && state.olStageFilter !== "ALL") p.set("stage", state.olStageFilter);
+      if (state.olMonthFilter) p.set("month", state.olMonthFilter);
+      if (state.olItemFilter) p.set("item", state.olItemFilter);
+      if (state.olSearch && state.olSearch.trim()) p.set("q", state.olSearch.trim());
+    } else if (tab === "po") {
+      if (state.poFilter && state.poFilter !== "ALL") p.set("status", state.poFilter);
+    } else if (tab === "orders") {
+      if (state.orderStageFilter && state.orderStageFilter !== "PENDING") p.set("status", state.orderStageFilter);
+    } else if (tab === "putaway") {
+      if (state.paFilter && state.paFilter !== "PENDING") p.set("status", state.paFilter);
+    } else if (tab === "map") {
+      if (state.selectedRackId) p.set("rack", state.selectedRackId);
+      if (state.selectedBin) p.set("bin", state.selectedBin);
+    } else if (tab === "ledger") {
+      if (state.ledgerType && state.ledgerType !== "all") p.set("type", state.ledgerType);
+      if (state.ledgerQ && state.ledgerQ.trim()) p.set("q", state.ledgerQ.trim());
+    }
+    const qs = p.toString();
+    return qs ? `${path}?${qs}` : path;
+  }
+
+  function syncUrlFromState(opts = {}) {
+    const { replace = true, detailId } = opts;
+    const target = buildUrlForState(state.tab, detailId);
+    const current = window.location.pathname + window.location.search;
+    if (current === target) return;
+    if (replace) {
+      window.history.replaceState({ tab: state.tab, detailId }, "", target);
+    } else {
+      window.history.pushState({ tab: state.tab, detailId }, "", target);
+    }
+  }
+
+  function syncDetailUrl(tab, idOrCode, replace = false) {
+    if (state.tab !== tab || idOrCode == null || idOrCode === "") return;
+    syncUrlFromState({ replace, detailId: idOrCode });
+  }
+
+  function switchTab(tab, opts = {}) {
     state.tab = tab;
+    if (!opts.skipHistory) {
+      syncUrlFromState({ replace: false });
+    }
     const hdr = $("header-section-name");
     if (hdr) hdr.textContent = TAB_TITLES[tab] || "Quản trị kho";
     document.querySelectorAll(".nav-tab").forEach((b) =>
@@ -1528,10 +1752,12 @@
   document.querySelectorAll("#order-stage-chips .chip").forEach((c) => {
     c.addEventListener("click", () => {
       state.orderStageFilter = c.dataset.ostage;
+      state.ordersPage = 1;
       document.querySelectorAll("#order-stage-chips .chip").forEach((x) =>
         x.classList.toggle("active", x.dataset.ostage === state.orderStageFilter)
       );
       renderOrdersList();
+      if (state.tab === "orders") syncUrlFromState({ replace: true });
     });
   });
 
@@ -1580,10 +1806,15 @@
     const list = $("orders-list");
     if (!filtered.length) {
       list.innerHTML = `<div class="empty-tx">Không có phiếu xuất kho nào trong mục này.</div>`;
+      renderPager("orders-pagination", 1, 0, LIST_PAGE_SIZE, () => {});
       return;
     }
 
-    list.innerHTML = filtered
+    const ordTotalPages = Math.max(1, Math.ceil(filtered.length / LIST_PAGE_SIZE));
+    if (state.ordersPage > ordTotalPages) state.ordersPage = ordTotalPages;
+    const ordSlice = filtered.slice((state.ordersPage - 1) * LIST_PAGE_SIZE, state.ordersPage * LIST_PAGE_SIZE);
+
+    list.innerHTML = ordSlice
       .map((o) => {
         const sel = o.id === state.selectedOrderId ? "selected" : "";
         const stBadge =
@@ -1611,6 +1842,7 @@
       el.addEventListener("click", async () => {
         const id = Number(el.dataset.orderId);
         state.selectedOrderId = id;
+        syncDetailUrl("orders", id, false);
         list.querySelectorAll(".order-row-card").forEach((r) =>
           r.classList.toggle("selected", Number(r.dataset.orderId) === id)
         );
@@ -1626,9 +1858,14 @@
       );
       renderPickingGuide(filtered[0]);
     }
+    renderPager("orders-pagination", state.ordersPage, filtered.length, LIST_PAGE_SIZE, (p) => {
+      state.ordersPage = p;
+      renderOrdersList();
+    });
   }
 
   function renderPickingGuide(order) {
+    if (order && order.id) syncDetailUrl("orders", order.id, true);
     const pane = $("picking-pane");
     const pickedSet = state.pickedSteps[order.id] || new Set();
     state.pickedSteps[order.id] = pickedSet;
@@ -2209,10 +2446,15 @@
     const list = $("receipts-list");
     if (!state.receipts.length) {
       list.innerHTML = `<div class="empty-tx">Chưa có phiếu nhập kho nào được lập.</div>`;
+      renderPager("receipts-pagination", 1, 0, LIST_PAGE_SIZE, () => {});
       return;
     }
 
-    list.innerHTML = state.receipts
+    const recTotalPages = Math.max(1, Math.ceil(state.receipts.length / LIST_PAGE_SIZE));
+    if (state.receiptsPage > recTotalPages) state.receiptsPage = recTotalPages;
+    const recSlice = state.receipts.slice((state.receiptsPage - 1) * LIST_PAGE_SIZE, state.receiptsPage * LIST_PAGE_SIZE);
+
+    list.innerHTML = recSlice
       .map((r) => {
         const sel = r.id === state.selectedReceiptId ? "selected" : "";
         const stBadge =
@@ -2238,6 +2480,7 @@
       el.addEventListener("click", async () => {
         const id = Number(el.dataset.receiptId);
         state.selectedReceiptId = id;
+        syncDetailUrl("receipts", id, false);
         list.querySelectorAll(".order-row-card").forEach((r) =>
           r.classList.toggle("selected", Number(r.dataset.receiptId) === id)
         );
@@ -2257,9 +2500,14 @@
       const current = state.receipts.find((r) => r.id === state.selectedReceiptId);
       if (current) renderReceiptGuide(current);
     }
+    renderPager("receipts-pagination", state.receiptsPage, state.receipts.length, LIST_PAGE_SIZE, (p) => {
+      state.receiptsPage = p;
+      renderReceiptsList();
+    });
   }
 
   function renderReceiptGuide(rec) {
+    if (rec && rec.id) syncDetailUrl("receipts", rec.id, true);
     const pane = $("receipt-pane");
     const doneSet = state.putawaySteps[rec.id] || new Set();
     state.putawaySteps[rec.id] = doneSet;
@@ -2497,9 +2745,8 @@
           <tr>
             <td class="tc">${idx + 1}</td>
             <td class="tc">${binLabel}</td>
-            <td><strong>${esc(it.item_code)}</strong></td>
             <td>
-              <div style="font-weight:600;">${esc(it.name)}</div>
+              <div style="font-weight:600;"><span style="font-family:Consolas,monospace;font-size:12px;">[${esc(it.item_code)}]</span> ${esc(it.name)}</div>
               <div style="font-size:11px;color:#555;">Kho: ${esc(it.warehouse || "—")}</div>
             </td>
             <td class="tc">${esc(it.unit)}</td>
@@ -2571,8 +2818,7 @@
       <tr>
         <th style="width:36px;">STT</th>
         <th style="width:125px;">Vị trí Ô</th>
-        <th style="width:90px;">Mã hàng</th>
-        <th>Tên sản phẩm</th>
+        <th>Sản phẩm</th>
         <th style="width:55px;">ĐVT</th>
         <th style="width:75px;">SL xếp</th>
         <th style="width:60px;">Đã xếp</th>
@@ -2664,6 +2910,7 @@
     if (!state.selectedPutawayId || !filtered.find((r) => r.id === state.selectedPutawayId)) {
       state.selectedPutawayId = filtered[0].id;
     }
+    if (state.tab === "putaway") syncUrlFromState({ replace: true });
 
     list.innerHTML = filtered
       .map((r) => {
@@ -3041,6 +3288,7 @@
     const periodInfo = d.period || { label: `Tháng ${mo.month || ""}`, start_date: "", end_date: "" };
     $("rep-subtitle").textContent = `Kỳ báo cáo: ${periodInfo.label} • Cập nhật ngày ${fmtDate(td.date || todayISO())} • ${fmtNum(inv.total_products)} sản phẩm quản lý`;
 
+    if (state.tab === "dashboard") syncUrlFromState({ replace: true });
     // Tab 1 (Báo cáo tổng quan — Góc nhìn Sếp)
     if ($("rep-kpi-rev")) $("rep-kpi-rev").textContent = fmtVnd(fin.month_revenue);
     if ($("rep-kpi-rev-sub")) $("rep-kpi-rev-sub").textContent = `Đã xuất: ${fmtVnd(fin.fulfilled_revenue)} • Hôm nay: ${fmtVnd(fin.today_revenue)}`;
@@ -3083,16 +3331,15 @@
                   )
                   .join(" • ");
                 return `
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 9px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;margin-top:6px;">
+                  <div class="ol-title-link" data-bn-open-ord="${o.id}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 9px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;margin-top:6px;cursor:pointer;" title="Bấm để xem chi tiết đơn hàng">
                     <div style="min-width:0;flex:1;">
                       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                         <span class="ri-code">${esc(o.order_code)}</span>
-                        <strong style="font-size:13px;">${esc(o.customer)}</strong>
+                        <strong class="ol-customer-name" style="font-size:13px;">${esc(o.customer)}</strong>
                         <span class="muted small">• ${fmtDate(o.order_date)}</span>
                       </div>
                       <div class="muted small" style="margin-top:2px;">${detailTxt}</div>
                     </div>
-                    <button type="button" class="btn btn-secondary btn-sm" data-bn-open-ord="${o.id}" style="white-space:nowrap;">Mở đơn</button>
                   </div>
                 `;
               })
@@ -3144,6 +3391,63 @@
 
     if ($("rep-kpi-stuck-cur")) $("rep-kpi-stuck-cur").textContent = `${fmtNum(outP.blocked_orders_count || 0)} đơn`;
     if ($("rep-kpi-stuck-cur-sub")) $("rep-kpi-stuck-cur-sub").textContent = `Hết hàng: ${outP.orders_with_out_of_stock} đơn • Chờ nhập: ${outP.orders_waiting_restock} đơn`;
+
+    // Executive KPIs (Tỷ lệ giao đúng hạn / Tỷ lệ hoàn thành đơn / Thời gian xử lý TB)
+    const ek = d.exec_kpis || {};
+    const fmtLead = (hrs) => {
+      if (hrs == null) return "—";
+      const h = Number(hrs);
+      if (h < 24) return `${h.toFixed(1)} giờ`;
+      return `${(h / 24).toFixed(1)} ngày`;
+    };
+
+    const otEl = $("rep-kpi-ontime");
+    if (otEl) {
+      if (ek.on_time_rate == null) {
+        otEl.textContent = "—";
+        otEl.className = "kpi-value";
+      } else {
+        otEl.textContent = `${ek.on_time_rate}%`;
+        otEl.className = `kpi-value ${ek.on_time_rate >= 85 ? "text-green" : ek.on_time_rate >= 60 ? "text-amber" : "text-red"}`;
+      }
+    }
+    if ($("rep-kpi-ontime-sub")) {
+      const prevOtTxt = ek.prev_on_time_rate != null ? ` • Tháng trước: ${ek.prev_on_time_rate}%` : "";
+      const repLate = Math.max(0, (ek.eval_due_count || 0) - (ek.on_time_count || 0));
+      $("rep-kpi-ontime-sub").innerHTML = ek.eval_due_count
+        ? `Đúng hạn: ${ek.on_time_count}/${ek.eval_due_count} • <strong class="${repLate > 0 ? "text-red" : "text-green"}">Trễ hạn: ${repLate} đơn</strong>${prevOtTxt}`
+        : `Chưa có đơn đến hạn / đã giao trong kỳ${prevOtTxt}`;
+    }
+
+    const compEl = $("rep-kpi-completion");
+    if (compEl) {
+      compEl.textContent = ek.period_order_count ? `${ek.completion_rate}%` : "—";
+      compEl.className = `kpi-value ${!ek.period_order_count ? "" : ek.completion_rate >= 80 ? "text-green" : ek.completion_rate >= 50 ? "text-blue" : "text-amber"}`;
+    }
+    if ($("rep-kpi-completion-sub")) {
+      const prevCompTxt = ek.prev_completion_rate != null ? ` • Tháng trước: ${ek.prev_completion_rate}%` : "";
+      $("rep-kpi-completion-sub").textContent = ek.period_order_count
+        ? `Hoàn thành: ${ek.completed_count}/${ek.period_order_count} • Đã xuất: ${ek.exported_count} (${ek.exported_rate}%)${prevCompTxt}`
+        : `Chưa có đơn hàng trong kỳ${prevCompTxt}`;
+    }
+
+    const ltEl = $("rep-kpi-leadtime");
+    if (ltEl) {
+      if (ek.avg_export_hours != null && ek.avg_delivery_hours != null) {
+        ltEl.textContent = `${fmtLead(ek.avg_export_hours)} / ${fmtLead(ek.avg_delivery_hours)}`;
+      } else if (ek.avg_export_hours != null) {
+        ltEl.textContent = fmtLead(ek.avg_export_hours);
+      } else if (ek.avg_delivery_hours != null) {
+        ltEl.textContent = fmtLead(ek.avg_delivery_hours);
+      } else {
+        ltEl.textContent = "—";
+      }
+    }
+    if ($("rep-kpi-leadtime-sub")) {
+      const expTxt = ek.avg_export_hours != null ? `Tạo → Xuất: ${fmtLead(ek.avg_export_hours)} (${ek.export_sample_count} đơn)` : "Tạo → Xuất: —";
+      const delTxt = ek.avg_delivery_hours != null ? `Tạo → Giao: ${fmtLead(ek.avg_delivery_hours)} (${ek.delivery_sample_count} đơn)` : "Tạo → Giao: —";
+      $("rep-kpi-leadtime-sub").textContent = `${expTxt} • ${delTxt}`;
+    }
 
     // Overdue Orders Monthly Comparison (6 months)
     const odMomBox = $("rep-overdue-mom-box");
@@ -3618,15 +3922,19 @@
     const renderTopTable = (tbodyId, list, isOut) => {
       const tb = $(tbodyId);
       if (!list || !list.length) {
-        tb.innerHTML = `<tr><td colspan="4" class="empty-tx">Chưa phát sinh giao dịch ${isOut ? "xuất" : "nhập"} trong tháng này.</td></tr>`;
+        tb.innerHTML = `<tr><td colspan="3" class="empty-tx">Chưa phát sinh giao dịch ${isOut ? "xuất" : "nhập"} trong tháng này.</td></tr>`;
         return;
       }
       tb.innerHTML = list
         .map(
           (x) => `
           <tr>
-            <td><span class="ri-code">${esc(x.code)}</span></td>
-            <td><strong>${esc(x.name)}</strong></td>
+            <td>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="ri-code">${esc(x.code)}</span>
+                <strong>${esc(x.name)}</strong>
+              </div>
+            </td>
             <td class="text-right">${x.tx_count}</td>
             <td class="text-right ${isOut ? "tx-qty-out" : "tx-qty-in"}">${isOut ? "-" : "+"}${fmtNum(x.qty)} ${esc(x.unit)}</td>
           </tr>
@@ -3653,6 +3961,7 @@
       .join("");
 
     // Slow moving (optional if element exists)
+    renderInventoryAging(d.inventory_aging || {});
     const slowTb = $("rep-slow-tbody");
     if (slowTb) {
       const slow = d.slow_moving || [];
@@ -3811,6 +4120,20 @@
       switchTab("orders-list");
     });
   }
+  const curOrdOnTime = $("btn-cur-orders-ontime");
+  if (curOrdOnTime) {
+    curOrdOnTime.addEventListener("click", () => {
+      state.olStageFilter = "ALL";
+      switchTab("orders-list");
+    });
+  }
+  const curOrdCompleted = $("btn-cur-orders-completed");
+  if (curOrdCompleted) {
+    curOrdCompleted.addEventListener("click", () => {
+      state.olStageFilter = "COMPLETED";
+      switchTab("orders-list");
+    });
+  }
 
   const repKpiCapBtn = $("btn-rep-kpi-cap");
   if (repKpiCapBtn) repKpiCapBtn.addEventListener("click", () => switchTab("map"));
@@ -3941,6 +4264,12 @@
     const inc = d.incoming || {};
     const outP = d.outgoing_pending || {};
     const cap = d.capacity || {};
+    const ek = d.exec_kpis || {};
+    const fmtLeadP = (hrs) => {
+      if (hrs == null) return "—";
+      const h = Number(hrs);
+      return h < 24 ? `${h.toFixed(1)} giờ` : `${(h / 24).toFixed(1)} ngày`;
+    };
 
     const html = `<!DOCTYPE html>
 <html lang="vi">
@@ -3983,10 +4312,14 @@
     <div class="kpi"><div class="l">Đơn vướng (Hết / Chờ nhập)</div><div class="v">${outP.blocked_orders_count} / ${outP.pending_order_count} đơn</div><div>Hết: ${outP.orders_with_out_of_stock} • Chờ nhập: ${outP.orders_waiting_restock}</div></div>
     <div class="kpi"><div class="l">Công suất Kệ / Ô</div><div class="v">${cap.fill_pct}%</div><div>${cap.used_cells}/${cap.total_cells} ô (trống ${cap.empty_cells})</div></div>
     <div class="kpi"><div class="l">Hàng hết / Âm kho</div><div class="v">${inv.out_of_stock_count} SP</div><div>Âm: ${inv.negative_count} • Bằng 0: ${inv.zero_count}</div></div>
+    <div class="kpi"><div class="l">Tỷ lệ giao đúng hạn</div><div class="v">${ek.on_time_rate != null ? `${ek.on_time_rate}%` : "—"}</div><div>Đúng hạn: ${ek.on_time_count || 0}/${ek.eval_due_count || 0} • Trễ hạn: ${Math.max(0, (ek.eval_due_count || 0) - (ek.on_time_count || 0))} đơn</div></div>
+    <div class="kpi"><div class="l">Tỷ lệ hoàn thành đơn</div><div class="v">${ek.period_order_count ? `${ek.completion_rate}%` : "—"}</div><div>Hoàn thành: ${ek.completed_count || 0}/${ek.period_order_count || 0} đơn</div></div>
+    <div class="kpi"><div class="l">TG xử lý TB (Xuất / Giao)</div><div class="v">${fmtLeadP(ek.avg_export_hours)} / ${fmtLeadP(ek.avg_delivery_hours)}</div><div>Tạo→Xuất (${ek.export_sample_count || 0}) • Tạo→Giao (${ek.delivery_sample_count || 0})</div></div>
+    <div class="kpi"><div class="l">Đơn đã xuất kho</div><div class="v">${ek.exported_count || 0} đơn</div><div>Chiếm ${ek.exported_rate || 0}% đơn trong kỳ</div></div>
   </div>
   <h2>1. Danh sách hàng sắp về (${(inc.items || []).length} dòng)</h2>
-  <table><thead><tr><th>Mã phiếu</th><th>Nhà cung cấp</th><th>Ngày</th><th>Mã hàng</th><th>Tên sản phẩm</th><th>Ô dự kiến</th><th class="tr">SL sắp về</th></tr></thead>
-  <tbody>${(inc.items || []).length ? inc.items.map((x) => `<tr><td>${esc(x.receipt_code)}</td><td>${esc(x.supplier)}</td><td>${fmtDate(x.receipt_date)}</td><td>${esc(x.item_code)}</td><td>${esc(x.item_name)}</td><td>${esc(x.dest_bin || "Chưa gán")}</td><td class="tr">+${fmtNum(x.quantity)} ${esc(x.unit)}</td></tr>`).join("") : `<tr><td colspan="7">Không có hàng sắp về.</td></tr>`}</tbody></table>
+  <table><thead><tr><th>Mã phiếu</th><th>Nhà cung cấp</th><th>Ngày</th><th>Sản phẩm</th><th>Ô dự kiến</th><th class="tr">SL sắp về</th></tr></thead>
+  <tbody>${(inc.items || []).length ? inc.items.map((x) => `<tr><td>${esc(x.receipt_code)}</td><td>${esc(x.supplier)}</td><td>${fmtDate(x.receipt_date)}</td><td><strong>[${esc(x.item_code)}]</strong> ${esc(x.item_name)}</td><td>${esc(x.dest_bin || "Chưa gán")}</td><td class="tr">+${fmtNum(x.quantity)} ${esc(x.unit)}</td></tr>`).join("") : `<tr><td colspan="6">Không có hàng sắp về.</td></tr>`}</tbody></table>
   <h2>2. Đơn hàng đang vướng hết hàng / chờ nhập (${(outP.blocked_orders || []).length} đơn)</h2>
   <table><thead><tr><th>Mã đơn</th><th>Khách hàng</th><th>Ngày</th><th>SP hết</th><th>SP chờ nhập</th><th>Chi tiết</th></tr></thead>
   <tbody>${(outP.blocked_orders || []).length ? outP.blocked_orders.map((o) => `<tr><td>${esc(o.order_code)}</td><td>${esc(o.customer)}</td><td>${fmtDate(o.order_date)}</td><td class="tr">${o.out_of_stock_lines}</td><td class="tr">${o.waiting_restock_lines}</td><td>${(o.issues || []).map((i) => `${esc(i.item_code)} (${esc(i.reason)})`).join(", ")}</td></tr>`).join("") : `<tr><td colspan="6">Không có đơn hàng nào bị vướng.</td></tr>`}</tbody></table>
@@ -4040,6 +4373,120 @@
       loadManagerReport();
     });
   }
+  function renderInventoryAging(ag) {
+    const buckets = ag.buckets || [];
+    const byKey = {};
+    buckets.forEach((b) => { byKey[b.key] = b; });
+
+    ["1m", "3m", "6m", "1y"].forEach((k) => {
+      const b = byKey[k] || { item_count: 0, total_units: 0 };
+      const valEl = $(`rep-age-${k}`);
+      const subEl = $(`rep-age-${k}-sub`);
+      if (valEl) valEl.textContent = `${fmtNum(b.item_count)} SP`;
+      if (subEl) subEl.textContent = `Tổng tồn: ${fmtNum(b.total_units)} ĐV`;
+    });
+
+    if ($("rep-aging-sub")) {
+      $("rep-aging-sub").textContent = `Có ${fmtNum(ag.total_aged_items || 0)} mã SP tồn lâu ≥ 1 tháng (tổng ${fmtNum(ag.total_aged_units || 0)} ĐV) • Bấm vào mốc hoặc tên SP để xem chi tiết`;
+    }
+
+    document.querySelectorAll("#rep-aging-chips .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.aging === state.agingFilter);
+    });
+    document.querySelectorAll("#rep-aging-buckets [data-aging-card]").forEach((c) => {
+      const active = c.dataset.agingCard === state.agingFilter;
+      c.style.boxShadow = active ? "0 0 0 2px rgba(37,99,235,0.28)" : "";
+      c.style.borderColor = active ? "var(--primary)" : "";
+    });
+
+    const allItems = ag.items || [];
+    let filtered = [];
+    if (state.agingFilter === "low_out") {
+      filtered = [...allItems].sort((a, b) => a.out_365d_qty - b.out_365d_qty || a.turnover - b.turnover || b.stock - a.stock);
+    } else if (state.agingFilter === "all_aged") {
+      filtered = allItems.filter((x) => x.age_bucket !== "active");
+    } else {
+      filtered = allItems.filter((x) => x.age_bucket === state.agingFilter);
+    }
+
+    const tbody = $("rep-aging-tbody");
+    if (!tbody) return;
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-tx">Không có sản phẩm tồn kho nào thuộc mốc này.</td></tr>`;
+      renderPager("rep-aging-pagination", 1, 0, LIST_PAGE_SIZE, () => {});
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(filtered.length / LIST_PAGE_SIZE));
+    if (state.agingPage > totalPages) state.agingPage = totalPages;
+    const slice = filtered.slice((state.agingPage - 1) * LIST_PAGE_SIZE, state.agingPage * LIST_PAGE_SIZE);
+
+    const bucketMeta = {
+      "1y": { label: "Trên 1 năm / Chưa xuất", cls: "badge-negative" },
+      "6m": { label: "6 – 12 tháng", cls: "badge-negative" },
+      "3m": { label: "3 – 6 tháng", cls: "badge-low" },
+      "1m": { label: "1 – 3 tháng", cls: "badge-low" },
+      active: { label: "Dưới 1 tháng", cls: "badge-ok" },
+    };
+
+    tbody.innerHTML = slice
+      .map((it) => {
+        const bm = bucketMeta[it.age_bucket] || bucketMeta.active;
+        const lastOutHtml = it.never_exported
+          ? `<span class="stock-badge badge-negative">Chưa từng xuất</span>`
+          : `<div><strong>${fmtDate(it.last_out_date)}</strong></div><div class="muted small">${fmtNum(it.days_idle)} ngày chưa xuất</div>`;
+        return `
+          <tr>
+            <td>
+              <div class="ol-title-link" data-aging-item="${esc(it.code)}" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;cursor:pointer;" title="Bấm để xem chi tiết sản phẩm">
+                <span class="ri-code">${esc(it.code)}</span>
+                <strong class="ol-customer-name">${esc(it.name)}</strong>
+              </div>
+            </td>
+            <td>${it.bin_location ? `<span class="bin-pill">${esc(it.bin_location)}</span>` : "—"}</td>
+            <td class="text-right" style="white-space:nowrap;"><strong>${fmtNum(it.stock)}</strong> ${esc(it.unit)}</td>
+            <td style="white-space:nowrap;">${lastOutHtml}</td>
+            <td class="text-right" style="white-space:nowrap;">
+              <strong>${fmtNum(it.out_90d_qty)}</strong> / <span class="muted">${fmtNum(it.out_365d_qty)}</span>
+              <div class="muted small">${it.out_tx_count} lượt xuất</div>
+            </td>
+            <td style="white-space:nowrap;"><span class="stock-badge ${bm.cls}">${bm.label}</span></td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    tbody.querySelectorAll("[data-aging-item]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const code = el.dataset.agingItem;
+        state.selectedCode = code;
+        switchTab("search");
+        selectItem(code);
+      });
+    });
+
+    renderPager("rep-aging-pagination", state.agingPage, filtered.length, LIST_PAGE_SIZE, (p) => {
+      state.agingPage = p;
+      renderInventoryAging(ag);
+    });
+  }
+
+  document.querySelectorAll("#rep-aging-chips .chip").forEach((c) => {
+    c.addEventListener("click", () => {
+      state.agingFilter = c.dataset.aging;
+      state.agingPage = 1;
+      if (state.reportData) renderInventoryAging(state.reportData.inventory_aging || {});
+    });
+  });
+  document.querySelectorAll("#rep-aging-buckets [data-aging-card]").forEach((c) => {
+    c.addEventListener("click", () => {
+      const k = c.dataset.agingCard;
+      state.agingFilter = state.agingFilter === k ? "all_aged" : k;
+      state.agingPage = 1;
+      if (state.reportData) renderInventoryAging(state.reportData.inventory_aging || {});
+    });
+  });
+
   const repRefBtn = $("btn-rep-refresh");
   if (repRefBtn) repRefBtn.addEventListener("click", loadManagerReport);
   const repPrintBtn = $("btn-rep-print");
@@ -4366,10 +4813,12 @@
   document.querySelectorAll("#po-filter-chips .chip").forEach((c) => {
     c.addEventListener("click", () => {
       state.poFilter = c.dataset.pofilter;
+      state.poPage = 1;
       document.querySelectorAll("#po-filter-chips .chip").forEach((x) =>
         x.classList.toggle("active", x.dataset.pofilter === state.poFilter)
       );
       renderPoList();
+      if (state.tab === "po") syncUrlFromState({ replace: true });
     });
   });
 
@@ -4406,8 +4855,13 @@
     const list = $("pos-list");
     if (!filtered.length) {
       list.innerHTML = `<div class="empty-tx">Chưa có đơn mua hàng nào trong mục này.</div>`;
+      renderPager("po-pagination", 1, 0, LIST_PAGE_SIZE, () => {});
       return;
     }
+
+    const poTotalPages = Math.max(1, Math.ceil(filtered.length / LIST_PAGE_SIZE));
+    if (state.poPage > poTotalPages) state.poPage = poTotalPages;
+    const poSlice = filtered.slice((state.poPage - 1) * LIST_PAGE_SIZE, state.poPage * LIST_PAGE_SIZE);
 
     const stMeta = {
       PENDING_AUDIT: { label: "Chờ đối soát", cls: "badge-low" },
@@ -4416,7 +4870,7 @@
       REJECTED: { label: "Đã từ chối", cls: "badge-negative" },
     };
 
-    list.innerHTML = filtered
+    list.innerHTML = poSlice
       .map((p) => {
         const sel = p.id === state.selectedPoId ? "selected" : "";
         const sm = stMeta[p.status] || { label: p.status, cls: "badge-low" };
@@ -4443,6 +4897,7 @@
       el.addEventListener("click", async () => {
         const id = Number(el.dataset.poId);
         state.selectedPoId = id;
+        syncDetailUrl("po", id, false);
         list.querySelectorAll(".order-row-card").forEach((r) =>
           r.classList.toggle("selected", Number(r.dataset.poId) === id)
         );
@@ -4458,9 +4913,14 @@
       );
       renderPoAudit(filtered[0]);
     }
+    renderPager("po-pagination", state.poPage, filtered.length, LIST_PAGE_SIZE, (p) => {
+      state.poPage = p;
+      renderPoList();
+    });
   }
 
   function renderPoAudit(po) {
+    if (po && po.id) syncDetailUrl("po", po.id, true);
     const pane = $("po-audit-pane");
     const isPending = po.status === "PENDING_AUDIT";
     const statusMap = {
@@ -4810,6 +5270,112 @@
 
   function renderOrdersListView() {
     const orders = state.orders || [];
+    const mFilterPre = state.olMonthFilter || "";
+    const itemFilterPre = state.olItemFilter || "";
+    const kpiScope = orders.filter((o) => {
+      if (mFilterPre && !(o.order_date || "").startsWith(mFilterPre)) return false;
+      if (itemFilterPre && !(o.items || []).some((it) => it.item_code === itemFilterPre)) return false;
+      return true;
+    });
+
+    // 0. Executive KPIs for Sales Orders (Tỷ lệ giao đúng hạn, Tỷ lệ hoàn thành, TG xử lý TB)
+    const parseDtMs = (val, defaultTime = "08:00:00") => {
+      const s = String(val || "").trim();
+      if (!s) return null;
+      const norm = s.length === 10 ? `${s}T${defaultTime}` : s.replace(" ", "T").slice(0, 19);
+      const t = Date.parse(norm);
+      return Number.isNaN(t) ? null : t;
+    };
+    const fmtLeadOl = (hrs) => {
+      if (hrs == null) return "—";
+      return hrs < 24 ? `${hrs.toFixed(1)} giờ` : `${(hrs / 24).toFixed(1)} ngày`;
+    };
+
+    let olCompleted = 0;
+    let olExported = 0;
+    let olOnTime = 0;
+    let olEvalDue = 0;
+    const olExpHrs = [];
+    const olDelHrs = [];
+
+    kpiScope.forEach((o) => {
+      const stKey = o.delivery_stage || (o.status === "FULFILLED" ? "HANDED_TO_SHIPPER" : "PENDING_EXPORT");
+      const isDel = stKey === "DELIVERED" || stKey === "COMPLETED";
+      const isComp = stKey === "COMPLETED";
+      const isExp = o.status === "FULFILLED" || stKey !== "PENDING_EXPORT";
+      if (isComp) olCompleted += 1;
+      if (isExp) olExported += 1;
+      if (isDel || o.is_overdue) {
+        olEvalDue += 1;
+        if (isDel && !o.is_overdue) olOnTime += 1;
+      }
+
+      const odate = (o.order_date || "").slice(0, 10);
+      const createdRaw = (o.created_at || "").trim();
+      const tStart = odate && createdRaw.startsWith(odate) ? parseDtMs(createdRaw) : parseDtMs(odate, "08:00:00");
+      const logs = o.stage_logs || [];
+      const firstLog = (stages) => {
+        const found = logs.find((l) => stages.includes(l.stage) && l.created_at);
+        return found ? parseDtMs(found.created_at) : null;
+      };
+
+      if (isExp && tStart != null) {
+        const tExp = firstLog(["HANDED_TO_SHIPPER"]) ?? parseDtMs(o.fulfilled_at);
+        if (tExp != null && tExp >= tStart) olExpHrs.push((tExp - tStart) / 3600000);
+      }
+      if (isDel && tStart != null) {
+        const tDel = firstLog(["DELIVERED", "COMPLETED"]) ?? parseDtMs(o.fulfilled_at);
+        if (tDel != null && tDel >= tStart) olDelHrs.push((tDel - tStart) / 3600000);
+      }
+    });
+
+    const olTotal = kpiScope.length;
+    const olOtRate = olEvalDue ? Math.round((olOnTime / olEvalDue) * 1000) / 10 : null;
+    const olCompRate = olTotal ? Math.round((olCompleted / olTotal) * 1000) / 10 : 0;
+    const olExpRate = olTotal ? Math.round((olExported / olTotal) * 1000) / 10 : 0;
+    const olAvgExp = olExpHrs.length ? olExpHrs.reduce((a, b) => a + b, 0) / olExpHrs.length : null;
+    const olAvgDel = olDelHrs.length ? olDelHrs.reduce((a, b) => a + b, 0) / olDelHrs.length : null;
+
+    const olOtEl = $("ol-kpi-ontime");
+    if (olOtEl) {
+      if (olOtRate == null) {
+        olOtEl.textContent = "—";
+        olOtEl.className = "kpi-value";
+      } else {
+        olOtEl.textContent = `${olOtRate}%`;
+        olOtEl.className = `kpi-value ${olOtRate >= 85 ? "text-green" : olOtRate >= 60 ? "text-amber" : "text-red"}`;
+      }
+    }
+    if ($("ol-kpi-ontime-sub")) {
+      const olLate = Math.max(0, olEvalDue - olOnTime);
+      $("ol-kpi-ontime-sub").innerHTML = olEvalDue
+        ? `Đúng hạn: ${olOnTime}/${olEvalDue} • <strong class="${olLate > 0 ? "text-red" : "text-green"}">Trễ hạn: ${olLate} đơn</strong>${mFilterPre ? ` (Tháng ${mFilterPre})` : ""}`
+        : "Chưa có đơn đến hạn / đã giao";
+    }
+
+    const olCompEl = $("ol-kpi-completion");
+    if (olCompEl) {
+      olCompEl.textContent = olTotal ? `${olCompRate}%` : "—";
+      olCompEl.className = `kpi-value ${!olTotal ? "" : olCompRate >= 80 ? "text-green" : olCompRate >= 50 ? "text-blue" : "text-amber"}`;
+    }
+    if ($("ol-kpi-completion-sub")) {
+      $("ol-kpi-completion-sub").textContent = olTotal
+        ? `Hoàn thành: ${olCompleted}/${olTotal} đơn • Đã xuất kho: ${olExported} (${olExpRate}%)`
+        : "Chưa có đơn bán nào";
+    }
+
+    const olLtEl = $("ol-kpi-leadtime");
+    if (olLtEl) {
+      if (olAvgExp != null && olAvgDel != null) olLtEl.textContent = `${fmtLeadOl(olAvgExp)} / ${fmtLeadOl(olAvgDel)}`;
+      else if (olAvgExp != null) olLtEl.textContent = fmtLeadOl(olAvgExp);
+      else if (olAvgDel != null) olLtEl.textContent = fmtLeadOl(olAvgDel);
+      else olLtEl.textContent = "—";
+    }
+    if ($("ol-kpi-leadtime-sub")) {
+      const eTxt = olAvgExp != null ? `Tạo → Xuất: ${fmtLeadOl(olAvgExp)} (${olExpHrs.length} đơn)` : "Tạo → Xuất: —";
+      const dTxt = olAvgDel != null ? `Tạo → Giao: ${fmtLeadOl(olAvgDel)} (${olDelHrs.length} đơn)` : "Tạo → Giao: —";
+      $("ol-kpi-leadtime-sub").textContent = `${eTxt} • ${dTxt}`;
+    }
 
     // 1. 5 Stage Summary Cards
     const grid = $("ol-stages-grid");
@@ -4904,14 +5470,22 @@
       return true;
     });
 
+    if (state.tab === "orders-list" && !($("modal-order-detail") && $("modal-order-detail").classList.contains("open"))) {
+      syncUrlFromState({ replace: true });
+    }
     const tbody = $("ol-tbody");
     if (!tbody) return;
     if (!filtered.length) {
-      tbody.innerHTML = `<tr><td colspan="7" class="empty-tx">Không có đơn hàng nào phù hợp bộ lọc.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-tx">Không có đơn hàng nào phù hợp bộ lọc.</td></tr>`;
+      renderPager("ol-pagination", 1, 0, LIST_PAGE_SIZE, () => {});
       return;
     }
 
-    tbody.innerHTML = filtered
+    const olTotalPages = Math.max(1, Math.ceil(filtered.length / LIST_PAGE_SIZE));
+    if (state.olPage > olTotalPages) state.olPage = olTotalPages;
+    const olSlice = filtered.slice((state.olPage - 1) * LIST_PAGE_SIZE, state.olPage * LIST_PAGE_SIZE);
+
+    tbody.innerHTML = olSlice
       .map((o) => {
         const stageKey = o.delivery_stage || (o.status === "FULFILLED" ? "HANDED_TO_SHIPPER" : "PENDING_EXPORT");
         const idx = Math.max(0, ORDER_STAGES.findIndex((s) => s.key === stageKey));
@@ -4944,11 +5518,13 @@
         return `
           <tr>
             <td>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:2px;">
-                <span class="ri-code">${esc(o.order_code)}</span>
-                <strong>${esc(o.customer)}</strong>
+              <div class="ol-title-link" data-ol-open="${o.id}" style="cursor:pointer;" title="Bấm để xem chi tiết đơn hàng">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:2px;">
+                  <span class="ri-code">${esc(o.order_code)}</span>
+                  <strong class="ol-customer-name">${esc(o.customer)}</strong>
+                </div>
+                ${o.note ? `<div class="muted small">${esc(o.note)}</div>` : ""}
               </div>
-              ${o.note ? `<div class="muted small">${esc(o.note)}</div>` : ""}
             </td>
             <td style="white-space:nowrap;">
               <div class="small"><span class="muted">Tạo:</span> <strong>${fmtDate(o.order_date)}</strong></div>
@@ -4960,9 +5536,6 @@
             <td>${stageFlowHtml}</td>
             <td style="white-space:nowrap;">${invBadge}</td>
             <td class="muted small">${esc(shipInfo)}</td>
-            <td class="text-right" style="white-space:nowrap;">
-              <button class="btn btn-secondary btn-sm" data-ol-open="${o.id}">Chi tiết</button>
-            </td>
           </tr>
         `;
       })
@@ -4999,11 +5572,17 @@
         }
       });
     });
+
+    renderPager("ol-pagination", state.olPage, filtered.length, LIST_PAGE_SIZE, (p) => {
+      state.olPage = p;
+      renderOrdersListView();
+    });
   }
 
   if ($("ol-search")) {
     $("ol-search").addEventListener("input", (e) => {
       state.olSearch = e.target.value;
+      state.olPage = 1;
       renderOrdersListView();
     });
   }
@@ -5011,6 +5590,7 @@
     c.addEventListener("click", () => {
       state.olStageFilter = c.dataset.olstage;
       state.olMonthFilter = "";
+      state.olPage = 1;
       renderOrdersListView();
     });
   });
@@ -5031,10 +5611,17 @@
     document.querySelectorAll(".dash-rtab-panel").forEach((p) =>
       p.classList.toggle("active", p.id === `dash-sec-${target}`)
     );
+    if (state.tab === "dashboard") syncUrlFromState({ replace: true });
   }
 
   // Order Detail Modal (Chi tiết đơn hàng, cảnh báo trễ hạn & 5 giai đoạn giao vận)
-  async function openOrderDetailModal(orderId) {
+  async function openOrderDetailModal(orderId, opts = {}) {
+    if (!opts.skipHistory && orderId) {
+      const targetUrl = buildUrlForState("orders-list", orderId);
+      if (window.location.pathname + window.location.search !== targetUrl) {
+        window.history.pushState({ tab: state.tab, orderId }, "", targetUrl);
+      }
+    }
     $("od-title").textContent = "Đang tải chi tiết đơn hàng...";
     $("od-subtitle").textContent = "";
     $("od-body").innerHTML = `<div class="empty-tx">Đang tải...</div>`;
@@ -5103,8 +5690,7 @@
         <table class="data-table">
           <thead>
             <tr>
-              <th>Mã hàng</th>
-              <th>Tên sản phẩm</th>
+              <th>Sản phẩm</th>
               <th>Vị trí Ô</th>
               <th class="text-right">SL đặt</th>
               <th class="text-right">Tồn kho</th>
@@ -5116,8 +5702,12 @@
               .map(
                 (it) => `
                 <tr>
-                  <td><span class="ri-code">${esc(it.item_code)}</span></td>
-                  <td><strong>${esc(it.name)}</strong></td>
+                  <td>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span class="ri-code">${esc(it.item_code)}</span>
+                      <strong>${esc(it.name)}</strong>
+                    </div>
+                  </td>
                   <td>${it.bin_location ? `<span class="bin-pill">${esc(it.bin_location)}</span>` : "—"}</td>
                   <td class="text-right"><strong>${fmtNum(it.quantity)}</strong> ${esc(it.unit)}</td>
                   <td class="text-right ${it.stock <= 0 ? "text-red" : ""}">${fmtNum(it.stock)} ${esc(it.unit)}</td>
@@ -5215,9 +5805,133 @@
     });
   })();
 
+  // --- URL Route Sync (Deep Links + Query Filters + Back/Forward) ---
+  function applyRouteFromUrl() {
+    const rawPath = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
+    const qs = new URLSearchParams(window.location.search);
+
+    const modal = $("modal-order-detail");
+    const orderMatch = rawPath.match(/^\/sales-orders\/(\d+)$/);
+
+    // Apply sales-orders filters when on /sales-orders or /sales-orders/:id
+    if (rawPath === "/sales-orders" || orderMatch) {
+      state.olStageFilter = qs.get("stage") || "ALL";
+      state.olMonthFilter = qs.get("month") || "";
+      state.olItemFilter = qs.get("item") || "";
+      state.olSearch = qs.get("q") || "";
+      if ($("ol-search")) $("ol-search").value = state.olSearch;
+      switchTab("orders-list", { skipHistory: true });
+      if (orderMatch) {
+        openOrderDetailModal(Number(orderMatch[1]), { skipHistory: true });
+      } else if (modal && modal.classList.contains("open")) {
+        modal.classList.remove("open");
+      }
+      return;
+    }
+
+    if (modal && modal.classList.contains("open")) {
+      modal.classList.remove("open");
+    }
+
+    const expMatch = rawPath.match(/^\/export-slips\/(\d+)$/);
+    if (rawPath === "/export-slips" || expMatch) {
+      state.orderStageFilter = qs.get("status") || (expMatch ? "ALL" : "PENDING");
+      if (expMatch) state.selectedOrderId = Number(expMatch[1]);
+      switchTab("orders", { skipHistory: true });
+      return;
+    }
+
+    const impMatch = rawPath.match(/^\/import-slips\/(\d+)$/);
+    if (rawPath === "/import-slips" || impMatch) {
+      if (impMatch) state.selectedReceiptId = Number(impMatch[1]);
+      switchTab("receipts", { skipHistory: true });
+      return;
+    }
+
+    const poMatch = rawPath.match(/^\/purchase-orders\/(\d+)$/);
+    if (rawPath === "/purchase-orders" || poMatch) {
+      state.poFilter = qs.get("status") || "ALL";
+      document.querySelectorAll("#po-filter-chips .chip").forEach((c) =>
+        c.classList.toggle("active", c.dataset.pofilter === state.poFilter)
+      );
+      if (poMatch) state.selectedPoId = Number(poMatch[1]);
+      switchTab("po", { skipHistory: true });
+      return;
+    }
+
+    const paMatch = rawPath.match(/^\/putaway\/(\d+)$/);
+    if (rawPath === "/putaway" || paMatch) {
+      state.paFilter = qs.get("status") || (paMatch ? "ALL" : "PENDING");
+      if (paMatch) state.selectedPutawayId = Number(paMatch[1]);
+      switchTab("putaway", { skipHistory: true });
+      return;
+    }
+
+    const prodMatch = rawPath.match(/^\/products\/(.+)$/);
+    if (rawPath === "/products" || prodMatch) {
+      state.status = qs.get("status") || "all";
+      state.warehouse = qs.get("warehouse") || "all";
+      state.q = qs.get("q") || "";
+      if ($("search-input")) $("search-input").value = state.q;
+      if ($("warehouse-filter")) $("warehouse-filter").value = state.warehouse;
+      document.querySelectorAll("#status-chips .chip").forEach((c) =>
+        c.classList.toggle("active", c.dataset.status === state.status)
+      );
+      if (prodMatch) {
+        const code = decodeURIComponent(prodMatch[1]);
+        state.selectedCode = code;
+        switchTab("search", { skipHistory: true });
+        selectItem(code);
+      } else {
+        switchTab("search", { skipHistory: true });
+      }
+      return;
+    }
+
+    if (rawPath === "/warehouse-map") {
+      const hasRackOrBin = Boolean(qs.get("rack") || qs.get("bin"));
+      if (qs.get("rack")) state.selectedRackId = qs.get("rack").toUpperCase();
+      if (qs.get("bin")) state.selectedBin = qs.get("bin").toUpperCase();
+      switchTab("map", { skipHistory: true });
+      if (hasRackOrBin) openMapDrawer();
+      return;
+    }
+
+    if (rawPath === "/ledger") {
+      state.ledgerType = qs.get("type") || "all";
+      state.ledgerQ = qs.get("q") || "";
+      if ($("ledger-search")) $("ledger-search").value = state.ledgerQ;
+      document.querySelectorAll("#ledger-type-chips .chip").forEach((c) =>
+        c.classList.toggle("active", c.dataset.type === state.ledgerType)
+      );
+      switchTab("ledger", { skipHistory: true });
+      return;
+    }
+
+    if (rawPath === "/dashboard" || rawPath === "/") {
+      state.repPeriod = qs.get("period") || "this_month";
+      if (qs.get("month") && $("rep-month")) $("rep-month").value = qs.get("month");
+      const viewParam = qs.get("view") === "compare" ? "compare" : "current";
+      activateDashReportTab(viewParam);
+      if (rawPath === "/") {
+        window.history.replaceState({ tab: "dashboard" }, "", buildUrlForState("dashboard", null));
+      }
+      switchTab("dashboard", { skipHistory: true });
+      return;
+    }
+
+    window.history.replaceState({ tab: "dashboard" }, "", "/dashboard");
+    switchTab("dashboard", { skipHistory: true });
+  }
+
+  window.addEventListener("popstate", () => {
+    applyRouteFromUrl();
+  });
+
   // --- Init ---
   async function init() {
-    await Promise.all([loadStats(), loadDashboard(), loadBins()]);
+    await Promise.all([loadStats(), loadBins()]);
+    applyRouteFromUrl();
   }
   init();
 })();
